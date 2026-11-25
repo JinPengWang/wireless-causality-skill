@@ -22,6 +22,8 @@ description: >-
 
 交付形式单独确定：简洁答复、结构化简报，或按所要求语言/格式的正式报告。纯描述性的正式报告可以 `findings: []`；PDF 交付只增加导出与版式检查，不增加机制要求。在维护一次运行时，把 `task`、`investigation.requested_scope`、`report_language` 和 `report_formats` 记录到既有 manifest 中。以所请求的问题为准评估问题完整度；一个未被问到的因果效应，不会使一个已完成的描述性答案变成不完整。
 
+按工程问题选用参考文件。跨设备或条件比较参见[比较与事件](references/comparison-and-events.md)，核对共同支撑和有意义的反例。掉坑与恢复先查同一参考中的事件指标，再用[端到端调查](references/end-to-end-investigation.md)核查时序和观测层级。重传与速率适应参见 [Wi-Fi 帧分析](references/wifi-analysis.md)，按抓包能够支撑的范围选用视图。
+
 ## 1. 将可复用知识与单次调查分开
 
 保持三个层次彼此独立：
@@ -123,6 +125,7 @@ python -B "<skill_root>/tools/build_windows.py" --request logs/window_request.js
 python -B "<skill_root>/tools/compare_runs.py" --windows logs/windows.json --output logs/comparison.json --reference <entity>
 python -B "<skill_root>/tools/plot_windows.py" --windows logs/windows.json --output-dir results/distributions --mode distribution
 python -B "<skill_root>/tools/plot_windows.py" --windows logs/windows.json --output-dir results/timelines --mode timeline
+python -B "<skill_root>/tools/plot_results.py" --comparison logs/comparison.json --output-dir results/comparison_figures --language zh-CN
 ```
 
 内置时间线图使用各自相对数据源的坐标轴，不做自动事件对齐。存在外部锚点时，添加一个经审阅的对齐适配器。比较工具依据已声明的独立配对与条件运行；它无法从名称判断独立性。在解释合并对比之前，先查看其条件级对比与未匹配单元格。指标名称与单位相同，本身并不构成兼容的估计目标。
@@ -144,6 +147,8 @@ python -B "<skill_root>/tools/plot_windows.py" --windows logs/windows.json --out
 对每个候选机制，写明它能解释哪些现象、其可证伪的预测、最强的替代解释、现有的反证，以及下一个有判别力的检查。在可观察时，补充时间先后顺序、阴性对照与预期受影响的结局。把提出的机制追溯到实测症状。仅凭厂商差异或某个极端参数并不充分。
 
 对高优先级候选，把已执行的检查链接到具体结果位置，并与计划中的测量区分开。当被要求给出改进方向时，说明谁能控制所提议的变更、可观察的验证信号、已知的取舍，以及哪种结果会降低其优先级。使用既有的候选/证据字段；参见 [references/end-to-end-investigation.md](references/end-to-end-investigation.md) 中的示例。
+
+对选定的诊断问题，使用既有 manifest 的方法选择理由和验证计划，连接竞争预测、测量角色、可执行检查，以及各项结果可能改变的决策。执行后回填具体结果、无区分力的结果和剩余分支。参见 [references/end-to-end-investigation.md](references/end-to-end-investigation.md) 中有明确停止边界的规划流程；初步探索和描述性回答不要求机制计划。
 
 在阶段时序与采样允许的情况下，考察响应幅度、延迟、收敛、迟滞与恢复。仅当这些阶段站得住脚时，才比较之前/期间/之后。把未匹配的背景保留为描述性证据，而不要把它当作反事实呈现。
 
@@ -179,9 +184,17 @@ python -B "<skill_root>/tools/causal_analysis.py" --request logs/causal_request.
 
 ## 9. 核查论断并交付可复现的答案
 
+撰写工程报告时先阅读[报告设计](references/report-design.md)。开篇交代最影响决策的结果和适用范围。正文按工程问题组织，把发现、主要对照或图表、解释、关键不确定性和有用的下一步放在一起。展示改变结论的已执行检验，包括反证、零结果与不稳定结果。有支持干预估计的设计时，按该设计的适用范围报告效应。参见[因果结果写法](references/causal-investigation.md#report-executed-results)，区分观测对比、关联、预测和干预效应。
+
+按问题选择回答差异量级、时序或竞争解释的图。复用规范化窗口图，或用 `tools/plot_results.py` 绘制已执行的受支持比较与因果分析结果。每张入选图表就近给出读图文字，指出具体标记，说明范围内的量级或模式及其工程意义。把会改变结论的证据留在该节，链接到精确结果。详细计算、定位器、哈希和执行记录集中放到可链接的审计文件。
+
 对于需保留的结构化分析与报告，阅读 [references/evidence-claims.md](references/evidence-claims.md)，并基于 `<skill_root>/assets/evidence_ledger.template.json` 创建 v3 台账；旧的 v2 台账仍可读取，但不要假装它们已通过新的检查。一个简洁的字段解释只需相关的来源归属与不确定性，无需创建报告产物。
 
-对每项数值论断，在 `assets/numeric_claims.template.json` 或台账内嵌的 bundle 中记录：原子化陈述、确切数据位置、字段、单位、测量基准、计算过程与有理由的容差。把复合论断拆成各自有支撑的组成部分。为派生结果保留源行映射。用检查器重算受支持的公式：
+对每项数值论断，在 `assets/numeric_claims.template.json` 或台账内嵌的 bundle 中记录：原子化陈述、确切数据位置、字段、单位、测量基准、计算过程与有理由的容差。把复合论断拆成各自有支撑的组成部分。为派生结果保留源行映射。
+
+新的保留型报告应声明核验依据并标明关键主张。对关键的简单派生量，优先复核基础量/公式或逐运行汇总；直接引用源值和经过测试的复杂工具输出仍然有效。将实际执行的表达式操作与声明的来源深度分开报告，不把值引用通过描述成独立的上游重算。可选字段和覆盖边界见 [references/evidence-claims.md](references/evidence-claims.md)。
+
+用检查器重算受支持的公式：
 
 ```text
 python -B "<skill_root>/tools/verify_claims.py" --request logs/numeric_claims.json --output logs/claim_checks.json
@@ -189,11 +202,11 @@ python -B "<skill_root>/tools/verify_claims.py" --request logs/numeric_claims.js
 
 区分文件完整性、定位存在性、数值一致性与实质性的语义/因果审阅。哈希值与算术通过，并不能证明论断的措辞、总体或因果解释正确。检查正文、表格与图注中未登记的数字；相应地标注人工/未完成的检查。
 
+对关键诊断表述和图表，在可选的 `claim_review.records` 中记录实际检查的支持范围；见 [references/diagnostic-review.md](references/diagnostic-review.md)。记录绑定既有 item/figure/table ID 与证据条目。正确的复核可以记录机制支持不完整或不存在，并不要求得出正向发现。共享证据或重复方法说明仅提示检查，不自动拒绝。
+
 把结论链接到观察到的现象。对每个机制候选，包含其预测、最强替代解释、现有反证与下一个判别性检查。一个经过验证的机制或限定范围的干预效应，需要明确的设计、重复验证、审阅者评估与可定位的结果。按需保留未解决与被驳倒的候选。
 
-按证据选择文字、表格或插图。正式报告的每张关键图表都应就近给出一段解读。指出回答问题的面板、曲线或单元格，说明实际观察到的差异、趋势或反例，并在测量总体、端点和时间范围内解释其工程意义。差异微弱或证据不足时如实说明。图注或表注交代总体、坐标、单位、时间窗、权重、筛选方式与不确定性。在图旁解释颜色、形状和线型，并核对展示的数据是否支持解读。新生成的阅读版遵循 [报告设计规范](references/report-design.md) 中的稳定标识与图表解读要求。
-
-对于所要求的报告，在撰写前阅读 [references/report-design.md](references/report-design.md)。把分析结果与呈现分开。按任务选择语言与导出格式；当报告格式未指定时，保留 JSON，并提供可编辑 Markdown 加一份离线 HTML 阅读版。用显式选定的摘要 ID、条目短标题与可选的论断支撑表格来解析 `<skill_root>/assets/report/presentation.template.json`。对内置图与运行专用图使用共享的报告主题。不要在正文叙述字段中放入原始标记或大型审计记录。
+新工程报告优先使用 `assets/report/result_presentation.template.json` 的展示配置 v3。按工程问题填写有序结果节，从已校验的台账与展示目录选择证据、图表和数值论断。内置图和运行专用图使用共享报告主题。语言与格式按请求选择。未指定格式时保留 JSON 分析，并提供可编辑 Markdown 与离线 HTML。既有 v1/v2 展示配置和默认命令行仍按原有契约输出。
 
 ```text
 python -B "<skill_root>/tools/write_report.py" --ledger logs/evidence_ledger.json --format json --output results/analysis.json
@@ -202,13 +215,13 @@ python -B "<skill_root>/tools/write_report.py" --ledger logs/evidence_ledger.jso
 python -B "<skill_root>/tools/check_report_layout.py" --html results/diagnosis.html --output logs/layout_checks.json --preview-dir results/previews
 ```
 
+新的保留型 HTML 阅读版应填写 `assets/report/reader_edition_request.template.json`，并运行 `tools/check_reader_edition.py --request logs/reader_edition_request.json --output logs/reader_edition_checks.json`。共同检查绑定阅读版，核对已声明内容、表格数值、解读和图像字节，不认证视觉或科学含义。定制排版沿用同一契约，并保留已冻结的标准阅读版用于可迁移导出；任意定制布局本身的重导出仍不受支持。见 [references/report-design.md](references/report-design.md)。
+
 保留正式阅读版时，使用与原导出相同的台账和展示配置运行 `python -B "<skill_root>/tools/snapshot_report.py" --ledger logs/evidence_ledger.json --presentation logs/presentation.json --export-audit results/diagnosis.audit.json --output-dir results/frozen`。原导出若使用了 `--theme`，冻结时也传入该主题文件。工具会对照原阅读版的审计文件，核对台账、展示配置和生效的主题。新快照把指令原文保存在 `skill/skill_instructions.md`。恢复历史渲染器时使用精确匹配的 `--source-root`，保留既有冻结包与证据哈希。见 [references/report-design.md](references/report-design.md)。
 
 后续导出（包括移动包后）使用选定的 Python 调用包中的 `reexport.py`，并传 `--output-dir <包外的新目录>`。它校验哈希，应用包内展示配置，并在冻结时提供了原版审计文件的情况下核对新阅读版的设置。另行检查每次导出的内容与版式。
 
-围绕所请求的范围、测量的局限与有支撑的结果来组织答案。对于诊断，包含按优先级排序的解释、反证与判别性后续检查；对于描述性工作，报告比较结果，不要凭空制造机制。当结果就是"行为正常"或"区分力不足"时，如实报告。把效应量级、统计证据与实际重要性区分开。
-
-使用简短的执行摘要、可读的分析正文与链接式审计附录。把重要局限、失败/零结果与反证保留在正文中。把重复的数值检查、精确的定位、哈希与执行元数据移到附录。图表编号保持一致；让表格数值与已验证的论断和已声明的单位挂钩。拆分过密的图与过宽的表时，不要遗漏比较对象。不强加固定页数、字数或图数。
+按问题和证据决定篇幅。描述性报告在给出比较及其不确定性后即可收尾。诊断报告说明哪些检查改变了竞争解释的优先级、哪些问题仍未解决，以及最有区分力的下一项检查。有支持的正常结果或无明显差异同样可以作为主要结果。
 
 在桌面宽度与窄宽度下检查实际渲染效果，并在最终显示尺寸下审阅图表。对于所要求的 PDF，用版式工具的可选 `--pdf`，配合已有的兼容 Chromium 浏览器，并单独检查分页。自动结构检查、首屏截图、PDF 生成与人工视觉审阅是不同的结果。记录已审阅产物的哈希与范围；浏览器缺失或视觉检查未完成，都不能报告为版式已通过。其他所需格式需要各自经过验证的导出器。
 

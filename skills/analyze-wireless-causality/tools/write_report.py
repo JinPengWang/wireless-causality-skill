@@ -11,6 +11,18 @@ from report_labels import EN, ZH, labels
 from report_writer import Writer, anchor
 
 
+def publish_reader(output, text, model, hashes, audit_path, audit_text):
+    for path, digest in hashes.items():
+        if sha256(path) != digest:
+            raise ValueError('An input or rendering resource changed during export: '+path)
+    if audit_path is not None and not audit_path.exists():
+        atomic_text(audit_path, audit_text)
+    if audit_path is not None and sha256(audit_path) != hashlib.sha256(audit_text.encode('utf-8')).hexdigest():
+        raise ValueError('Audit sidecar changed during export')
+    atomic_text(output, text)
+    return model
+
+
 def render(report, base, output, ledger_path=None, presentation=None, output_format='markdown', theme_path=None):
     base, output = Path(base), Path(output)
     suffix = {'markdown': '.md', 'html': '.html', 'json': '.json'}
@@ -20,7 +32,10 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
         raise ValueError('The .audit.json suffix is reserved for protected reader audit sidecars')
     resources = [Path(__file__), Path(__file__).with_name('report_writer.py'),
                  Path(__file__).with_name('report_design.py'), Path(__file__).with_name('report_labels.py'),
+                 Path(__file__).with_name('review_records.py'),
                  ASSETS/'theme.json', ASSETS/'whitepaper.css']
+    if isinstance(presentation, dict) and presentation.get('schema_version') == 3 and output_format != 'json':
+        resources.append(Path(__file__).with_name('result_report.py'))
     if theme_path:
         resources.append(Path(theme_path))
     protected = protected_artifacts(report, base, ledger_path)+resources
@@ -37,6 +52,9 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
         label = labels(report, presentation)
         theme = load_theme(theme_path)
         settings = presentation_options(report, presentation, checks, theme)
+        from review_records import validate_review_records
+        validate_review_records(report, presentation)
+        reader_markers = settings['reference_numbers'] is not None
         audit_path = output.with_name(output.stem+'.audit.json')
         ensure_output_safe(audit_path, protected+[output], '.json')
         presentation_trace = {'renderer': 'whitepaper-v1', 'python': sys.version.split()[0],
@@ -54,6 +72,10 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
                         theme, visual_references=visual_references)
         writer.sources = [{'path': writer.relative(path), 'sha256': digest} for path, digest in hashes.items()]
         writer.sources.append({'path': writer.relative(audit_path), 'sha256': hashlib.sha256(audit_text.encode('utf-8')).hexdigest()})
+        if 'result_sections' in settings:
+            from result_report import render_results
+            render_results(writer, report, settings, checks, label, base, audit_path)
+            return publish_reader(output, writer.finish(), model, hashes, audit_path, audit_text)
         def state(value):
             return label.get('status_'+value, value)
         def item_links(item):
@@ -93,6 +115,8 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
             if not items:
                 writer.paragraph(label['no_items'])
             for item in items:
+                if reader_markers:
+                    writer.container('section', 'reader-item', reader=('item', item['id']))
                 writer.heading(3, item['id']+' · '+settings['item_titles'].get(item['id'], label[section]), anchor('item', item['id']))
                 writer.paragraph(item['statement'], 'lead')
                 writer.field(label['status'], state(item['status']), 'meta')
@@ -100,17 +124,14 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
                     writer.field(label['claim_type'], state(item['claim_type']), 'meta')
                 item_links(item)
                 for table in (t for t in settings['tables'] if t['owner'] == item['id']):
-                    caption = label['table']+' '+str(table['number'])+'. '+table['title']+(' ('+label['continued']+')' if table['continued'] else '')
-                    headers = [c['label']+(' ('+c['unit']+')' if c.get('unit') else '') for c in table['columns']]
-                    writer.table(headers, table['rows'], caption)
-                    writer.paragraph(table['note'], 'meta')
-                    if reference_numbers is not None and table['last_part']:
-                        writer.paragraph(settings['readings']['table:'+table['logical_id']], 'visual-reading')
+                    writer.presentation_table(table, label, settings['readings'], tracked=reader_markers)
                 for figure in item['figures']:
                     figures += 1
-                    writer.figure(base/figure['path'], figure['caption'], figures, label['figure'])
+                    writer.figure(base/figure['path'], figure['caption'], figures, label['figure'],
+                                  identity=figure['id'] if reader_markers else None)
                     if reference_numbers is not None:
-                        writer.paragraph(settings['readings']['figure:'+figure['id']], 'visual-reading')
+                        writer.paragraph(settings['readings']['figure:'+figure['id']], 'visual-reading',
+                                         reader=('reading', 'figure:'+figure['id']))
                 writer.field(label['calculation'], item['calculation'])
                 for key in ['priority_reason', 'mechanism', 'prediction', 'support', 'strongest_alternative', 'counterevidence', 'limitations', 'next_test']:
                     if key in item:
@@ -119,6 +140,8 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
                     writer.references(label['explains'], [(p, '#'+anchor('item', p)) for p in item['explains']])
                 for key, value in item.get('validation', {}).items():
                     writer.field(label['validation']+' — '+label.get(key, key), str(value))
+                if reader_markers:
+                    writer.container('section', 'reader-item', False)
         writer.heading(2, label['assessment'], 'assessment')
         writer.paragraph(label['recorded_assessment'], 'meta assessment-note')
         if report.get('assessment'):
@@ -150,6 +173,8 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
             writer.field(label['status'], state('not_checked')+' — '+label['legacy_numeric'])
         claims = {c['id']: c for c in report.get('numeric_claims', {}).get('claims', [])}
         for index, check in enumerate(checks.get('claims', [])):
+            if reader_markers:
+                writer.container('article', 'reader-claim', reader=('claim', check['id']))
             writer.heading(3, check['id'], anchor('claim', check['id']))
             writer.paragraph(claims.get(check['id'], {}).get('statement', check['id']))
             writer.field(label['status'], state(check['status']))
@@ -165,6 +190,8 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
                 writer.references(name+' ('+operand['unit']+')', [(source['path'], writer.relative(base/source['path']))])
                 writer.code(json.dumps(operand['locator'], ensure_ascii=False))
             writer.references(label['full_audit'], [(check['id']+' /numerical_checks/claims/'+str(index), writer.relative(audit_path))])
+            if reader_markers:
+                writer.container('article', 'reader-claim', False)
         if report.get('assessment'):
             writer.heading(3, label['delivery_checks'])
             for check in report['assessment']['delivery_quality']['checks']:
@@ -196,15 +223,7 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
         writer.paragraph(label['verification_note'], 'meta')
         writer.container('footer', 'report-footer', False)
         text = writer.finish()
-    for path, digest in hashes.items():
-        if sha256(path) != digest:
-            raise ValueError('An input or rendering resource changed during export: '+path)
-    if audit_path is not None and not audit_path.exists():
-        atomic_text(audit_path, audit_text)
-    if audit_path is not None and sha256(audit_path) != hashlib.sha256(audit_text.encode('utf-8')).hexdigest():
-        raise ValueError('Audit sidecar changed during export')
-    atomic_text(output, text)
-    return model
+    return publish_reader(output, text, model, hashes, audit_path, audit_text)
 
 
 def main():
@@ -212,7 +231,7 @@ def main():
     parser.add_argument('--ledger', required=True)
     parser.add_argument('--output', required=True)
     parser.add_argument('--format', choices=['markdown', 'html', 'json'], default='markdown')
-    parser.add_argument('--presentation', help='Optional presentation JSON (v2 adds figure/table readings and stable references)')
+    parser.add_argument('--presentation', help='Optional presentation JSON (v3 selects and orders result sections)')
     parser.add_argument('--theme', help='Optional validated theme overrides JSON')
     args = parser.parse_args()
     source = Path(args.ledger).resolve()

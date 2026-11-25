@@ -19,6 +19,25 @@ Use a run-specific capability/competition table. The following rows are prompts 
 
 For each family record `available`, `conditional` or `unavailable`, inspected evidence, consistency with the phenomenon, counterevidence, and the next discriminating measurement. An unmeasured layer is unknown, not healthy. Do not require all measurements before doing useful analysis. Choose follow-up checks by how well they distinguish remaining explanations and by their practical cost.
 
+## Plan checks for selected diagnostic questions
+
+After an exploratory pass identifies a phenomenon worth diagnosing, connect the next calculations to competing predictions. Reuse `investigation.method_selection_rationale` and `investigation.validation_plan` in the run manifest; a short table or list is sufficient. This is for selected diagnostic questions, not a prerequisite for field explanations, descriptive comparisons or initial exploration. Keep open exploration possible rather than inventing a mechanism for every calculation.
+
+For a useful check, record:
+
+| Plan element | Decision it supports |
+|---|---|
+| Check ID and phenomenon/candidate IDs | Which particular outcome, population and competing explanations are being investigated? |
+| Distinguishing predictions | What observable result would favor, weaken or fail to distinguish the explanations? |
+| Available measurement and its role | Which entity and path segment does the signal observe, at what capture point and in which direction? Is it direct or a conditional proxy? |
+| Method and resolution | Can the available population, timing, support and chosen method resolve the prediction? A convenient backend or reporting grid is not a reason by itself. |
+| Feasibility and next decision | Is this executable now, outside the authorized scope, unsupported, or dependent on a future measurement? What decision could its result change? |
+| Result and update | After execution, retain a specific result locator and whether it supports, weakens or does not discriminate the candidates, plus the remaining branch. |
+
+Before treating a missing direct sensor as the end of an analysis, inspect whether already authorized data provide a useful auxiliary measurement. Trace the measured transmitter/receiver, observer and target separately. A fixed observer's signal from one endpoint may not track changes at the other endpoint; reverse traffic, feedback or another layer can sometimes supply a conditional proxy. Check sample support and selection effects before using it. Do not promote that proxy into an endpoint measurement or impose a particular frame type on every protocol.
+
+Execute checks likely to change the next decision before low-yield exhaustive scans. A candidate's investigation importance and a check's execution order can differ because cost, feasibility and discrimination differ; explain that distinction when it matters. Stop when the requested question is answered, remaining checks need unavailable evidence, or further available checks are unlikely to change the decision within the declared scope. Preserve that reason and remaining uncertainty. Neither a fixed number of checks nor a positive result for every candidate is a completion requirement.
+
 ## Use events as observations, not automatic interventions
 
 Record whether each anchor is external, assumed from a schedule, or selected from the outcome itself. Keep source provenance, coordinate transforms and uncertainty bounds. A filename or periodic drop is not an independent intervention log. Compare event-negative cases and repeated events without treating every event/window as a new independent experiment.
@@ -58,6 +77,10 @@ A high retry count, a rate plateau, an AP difference or a successful optimizatio
 ## Connect checks to results and requested actions
 
 For high-priority candidates, make the executed check, located result and remaining explanation branch easy to follow. Reuse `support`, `counterevidence`, `evidence[].supports` and `next_test`. An evidence JSON pointer such as `/checks/wired_baseline` must point to the actual check result in the hashed artifact; a whole-file/root pointer establishes only file scope. Use the execution labels `planned`, `executed`, `partial`, `unsupported` or `failed` in the result/prose as appropriate, without changing the candidate's evidence-status enum. A detailed future experiment is still planned.
+
+Use stable check IDs in the plan and result records so the candidate can cite the actual check through its existing evidence references. Update the plan after execution rather than replacing the original prediction with the observed result. A successfully computed association may have no discriminating value; record that outcome without upgrading a mechanism. Several candidates may legitimately share background evidence, but their `supports` text and specific check links must state what that shared result establishes for each one.
+
+Group the symptom, main result or figure, and changed candidate assessment in the same reader section. Summarize which executed check shifted the priority, an informative case that disagreed, and the remaining discriminating check if useful. Link the named check to its exact result. Retain the complete path map and validation plan in the linked run records.
 
 Illustrative candidate wording (replace with actual evidence; this is not an executed experiment):
 

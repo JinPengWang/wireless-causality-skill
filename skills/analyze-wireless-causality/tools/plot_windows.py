@@ -111,10 +111,12 @@ def _plot(windows, output_dir, mode, min_coverage, protected_paths, theme, label
                 subset = items[page:page + per_page]
                 fig, axes = plt.subplots(len(subset), 1, figsize=(theme['plot_width_in'], 2.5 * len(subset)+.5), squeeze=False)
                 for ax, ((entity, run), rr) in zip(axes.flat, subset):
-                    for row in sorted(rr, key=lambda r: r['start_s']):
+                    ordered = sorted(rr, key=lambda r: r['start_s'])
+                    for row in ordered:
                         if valid(row):
                             ax.plot([row['start_s'], row['end_s']], [row['value'], row['value']], linewidth=1.8, **styles[entity])
                     ax.set_title(wrap(f'{entity} / {run}'), loc='left')
+                    ax.set_xlim(ordered[0]['start_s'], ordered[-1]['end_s'])
                     ax.set_ylim(low - pad, high + pad)
                     ax.set_ylabel(f'{metric}\n({unit})')
                     ax.set_xlabel(wrap(label['time']))
@@ -135,7 +137,7 @@ def _plot(windows, output_dir, mode, min_coverage, protected_paths, theme, label
                               'entities': included_entities, 'entity_styles': {e: styles[e] for e in included_entities},
                               'presentation_theme': theme,
                               'calculation': 'Valid-duration weighted ECDF with equal run weights' if mode == 'distribution'
-                              else 'Interval values with common y limits; gaps blank; separate run time axes'})
+                              else 'Interval values with common y limits; gaps blank over each full supplied run time axis'})
     return artifacts
 
 

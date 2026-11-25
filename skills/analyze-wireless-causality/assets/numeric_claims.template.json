@@ -11,6 +11,11 @@
     {
       "id": "C1",
       "statement": "REPLACE_ATOMIC_NUMERICAL_STATEMENT",
+      "verification_basis": {
+        "level": "REPLACE_VERIFICATION_LEVEL",
+        "reason": "REPLACE_SOURCE_OR_DERIVATION_BASIS_AND_REVIEW_LIMITS",
+        "key_claim": false
+      },
       "operands": {
         "value": {
           "artifact": "source",

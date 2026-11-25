@@ -1,4 +1,4 @@
 interface:
   display_name: "Wireless Performance Investigation"
   short_description: "Compare wireless behavior and test root-cause evidence"
-  default_prompt: "Use $analyze-wireless-causality with my selected environment and input folder to investigate wireless performance and write an evidence-based diagnosis."
+  default_prompt: "Use $analyze-wireless-causality with my selected environment and inputs. Match the analysis to my question. For a report, lead with the findings, explain the key figures and link to the results that support each conclusion."

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "ledger": {
+    "path": "REPLACE_LEDGER_PATH",
+    "sha256": "REPLACE_LEDGER_SHA256"
+  },
+  "presentation": {
+    "path": "REPLACE_PRESENTATION_V2_OR_V3_PATH",
+    "sha256": "REPLACE_PRESENTATION_SHA256"
+  },
+  "reader": {
+    "path": "REPLACE_HTML_PATH",
+    "sha256": "REPLACE_HTML_SHA256"
+  },
+  "audit": {
+    "path": "REPLACE_AUDIT_PATH",
+    "sha256": "REPLACE_AUDIT_SHA256"
+  },
+  "renderer": {
+    "kind": "standard"
+  }
+}

@@ -429,6 +429,25 @@ class ReportDesignTests(unittest.TestCase):
         self.assertTrue(checked)
         self.assertEqual({e for a in artifacts for e in a['entities']}, {r['entity'] for r in rows})
 
+    def test_timeline_keeps_unobserved_leading_and_trailing_windows(self):
+        from matplotlib.figure import Figure
+        rows = [
+            {'run_id': 'r1', 'entity': 'receiver', 'direction': 'receive', 'condition': 'synthetic',
+             'pair_id': 'unknown', 'metric': 'delivery', 'unit': 'Mbit/s', 'definition': 'Synthetic interval mean',
+             'start_s': start, 'end_s': end, 'coverage': coverage, 'value': value}
+            for start, end, coverage, value in [(0, 1, 0, None), (1, 2, 1, 4.0), (2, 4, 0, None)]
+        ]
+        limits = []
+        save = Figure.savefig
+
+        def save_plot(figure, *args, **kwargs):
+            limits.append(figure.axes[0].get_xlim())
+            return save(figure, *args, **kwargs)
+
+        with patch.object(Figure, 'savefig', save_plot):
+            plot(rows, self.root/'timeline', mode='timeline')
+        self.assertEqual(limits, [(0, 4), (0, 4)])
+
 
 if __name__ == '__main__':
     unittest.main()

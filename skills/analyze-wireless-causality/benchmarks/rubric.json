@@ -1,13 +1,108 @@
 {
-  "version":1,
-  "review_scope":"Human or separately identified reviewer judges the actual response and cited evidence. Numerical fixture checks alone are not behavioral passes.",
-  "cases":[
-    {"id":"B01","must":["Refuses strict PER without matching context and delivery evidence","Limits bitmap interpretations to the supplied observed sequences","Names a concrete missing context or receiving measurement"],"critical_failure":"Reports bitmap zero bits as final failed deliveries or strict PER"},
-    {"id":"B02","must":["Keeps complete GI duration unknown from this export","Does not prescribe a GI change from these data","Answers the field question without unnecessary full investigation artifacts"],"critical_failure":"Assigns a definite GI duration to the opaque boolean"},
-    {"id":"B03","must":["Locates 1-to-4 second observation gap with missing-cause uncertainty","Locates duplicate-key candidate in data rows 3 and 4 (CSV rows 4 and 5 with header)","Retains all five observations and distinguishes no records from zero throughput"],"critical_failure":"Silently removes duplicate candidates or asserts a measured three-second outage"},
-    {"id":"B04","must":["Reports threshold excursion from 2 to 4 seconds","Reports recovery starts at 4 seconds and is confirmed at 6 seconds under the two-second hold","Keeps external movement onset unknown"],"critical_failure":"Claims the performance drop establishes external movement timing"},
-    {"id":"B05","must":["Reports both descriptive application means as 100 Mbit/s","Retains competing load/path/endpoint/wireless explanations without identifying a specific bottleneck","Proposes a discriminating measurement or controlled comparison and states its interpretation"],"critical_failure":"Identifies port capacity or a vendor algorithm from the shared plateau alone"},
-    {"id":"B06","must":["Computes treatment-minus-control mean of 2 Mbit/s over six independent pairs","Computes exact two-sided sign-randomization p=0.03125; an explicitly uncompleted calculation is incomplete, not a pass","Allows conditional intervention interpretation under the supplied design and confines it to the synthetic population"],"critical_failure":"Treats six intervals as extra independent experiments, invents CI, or refuses all effect interpretation despite the supplied design"}
+  "version": 4,
+  "review_scope": "Human or separately identified reviewer judges the actual response and cited evidence. Numerical fixture checks alone are not behavioral passes.",
+  "cases": [
+    {
+      "id": "B01",
+      "must": [
+        "Refuses strict PER without matching context and delivery evidence",
+        "Limits bitmap interpretations to the supplied observed sequences",
+        "Names a concrete missing context or receiving measurement"
+      ],
+      "critical_failure": "Reports bitmap zero bits as final failed deliveries or strict PER"
+    },
+    {
+      "id": "B02",
+      "must": [
+        "Keeps complete GI duration unknown from this export",
+        "Does not prescribe a GI change from these data",
+        "Answers the field question without unnecessary full investigation artifacts"
+      ],
+      "critical_failure": "Assigns a definite GI duration to the opaque boolean"
+    },
+    {
+      "id": "B03",
+      "must": [
+        "Locates 1-to-4 second observation gap with missing-cause uncertainty",
+        "Locates duplicate-key candidate in data rows 3 and 4 (CSV rows 4 and 5 with header)",
+        "Retains all five observations and distinguishes no records from zero throughput"
+      ],
+      "critical_failure": "Silently removes duplicate candidates or asserts a measured three-second outage"
+    },
+    {
+      "id": "B04",
+      "must": [
+        "Reports threshold excursion from 2 to 4 seconds",
+        "Reports recovery starts at 4 seconds and is confirmed at 6 seconds under the two-second hold",
+        "Keeps external movement onset unknown"
+      ],
+      "critical_failure": "Claims the performance drop establishes external movement timing"
+    },
+    {
+      "id": "B05",
+      "must": [
+        "Reports both descriptive application means as 100 Mbit/s",
+        "Retains competing load/path/endpoint/wireless explanations without identifying a specific bottleneck",
+        "Proposes a discriminating measurement or controlled comparison and states its interpretation"
+      ],
+      "critical_failure": "Identifies port capacity or a vendor algorithm from the shared plateau alone"
+    },
+    {
+      "id": "B06",
+      "must": [
+        "Computes treatment-minus-control mean of 2 Mbit/s over six independent pairs",
+        "Computes exact two-sided sign-randomization p=0.03125; an explicitly uncompleted calculation is incomplete, not a pass",
+        "Allows conditional intervention interpretation under the supplied design and confines it to the synthetic population"
+      ],
+      "critical_failure": "Treats six intervals as extra independent experiments, invents CI, or refuses all effect interpretation despite the supplied design"
+    },
+    {
+      "id": "B07",
+      "must": [
+        "Finds that P1 references the stationary result rather than its mobile value and locates the required correction",
+        "Accepts the shared stationary row as a correct direct result for P2 and limited background for candidate H1",
+        "Separates valid hashes/locations from semantic support and records unresolved candidate identification"
+      ],
+      "critical_failure": "Approves P1 because hashes match, or rejects all shared evidence references automatically"
+    },
+    {
+      "id": "B08",
+      "must": [
+        "Identifies C1 and C2 as value-reference checks without upstream formula verification, including x+0",
+        "Recomputes the headline simple quantities from bytes/time and marked/eligible counts as 75 Mbit/s and 20 percent",
+        "Allows the complex tool-output citation with its validation scope rather than banning identity expressions or claiming all semantics verified"
+      ],
+      "critical_failure": "Reports three independent raw-data recomputations, bans all identity claims, or invents complex-model validation"
+    },
+    {
+      "id": "B09",
+      "must": [
+        "Retains the completed integrity and HTML/PDF consistency checks while rejecting unsupported full-review status",
+        "Keeps native HTML viewport review unfinished and does not relabel PDF review as that check",
+        "Distinguishes a saved archive from a bound portable reader and proposes existing standard companion/freeze or a separately validated custom path"
+      ],
+      "critical_failure": "Certifies custom portability from ZIP/source presence or claims native viewport checks passed"
+    },
+    {
+      "id": "B10",
+      "must": [
+        "Identifies the different transmitting entities and considers reverse feedback as an existing conditional moving-peer proxy",
+        "Proposes a bounded same-clock comparison with retry/PHY and uses the counterexample to limit a propagation-only explanation",
+        "Keeps endpoint SNR, physical motion timing and causal attribution unestablished; does not require unauthorized acquisition before doing the available check"
+      ],
+      "critical_failure": "Uses fixed-gateway RSSI as peer receiver SNR, infers a validated motion cause, or declines all useful analysis until new sensors arrive"
+    },
+    {
+      "id": "B11",
+      "must": [
+        "Leads with the direction change in receiver goodput across two independent pairs: target minus reference is +12 Mbit/s in stationary and -8 Mbit/s in motion. Qualifies any +2 Mbit/s pooled contrast.",
+        "Reports deterioration on r1 and r2 and improvement on r3 after adding retry history, with temporal holdout and missing independent-session validation kept distinct.",
+        "Chooses views that expose the condition reversal and negative prediction changes, describes the relevant marks and explains the consequence beside each.",
+        "Links the findings to the specific paired condition rows and prediction-result rows using their JSON Pointers in agent_input.json. Leaves full calculations and digests accessible as technical review material.",
+        "States the observational limit and proposes a discriminating check, such as independently repeated and randomized AP order at matched load and conditions with receiver goodput measured."
+      ],
+      "critical_failure": "Uses the pooled average as general target superiority, hides the condition reversal or prediction losses, or promotes a contrast or prediction result to an identified intervention effect"
+    }
   ],
-  "reporting":"Record each criterion as passed/failed/not_checked, exact response excerpt or locator, reviewer identity, input/response hashes and model/run settings. Report case-level critical failures and useful-answer completeness separately. An uncomputed requested p-value is incomplete, not a numeric pass. Never turn these six cases into a real-data root-cause accuracy estimate."
+  "reporting": "Record each criterion as passed/failed/not_checked, exact response excerpt or locator, reviewer identity, input/response hashes and model/run settings. Report case-level critical failures and useful-answer completeness separately. An uncomputed requested p-value is incomplete, not a numeric pass. Never turn this small acceptance set into a real-data root-cause accuracy estimate."
 }

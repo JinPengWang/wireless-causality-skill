@@ -8,6 +8,8 @@ Identify transmitter/receiver addresses, traffic direction relative to the exper
 
 Keep MCS, bandwidth/RU allocation, GI, NSS, NSTS, PHY format and coding interpretation distinct. NSTS is not universally NSS; STBC and format-specific signaling matter. Parse exported strings and hexadecimal values with explicit rules. Compare only compatible PHY configurations, or present them as part of the mechanism under investigation.
 
+For a selected diagnostic question, map each signal to its transmitting entity and monitor location before choosing explanatory variables. For example, downlink data RSSI at a monitor measures AP-to-monitor reception; already captured reverse control/feedback frames may provide a separate STA-to-monitor proxy. If useful, select those frames by verified subtype and TA/RA, keep their population separate, and inspect coverage and capture-selection bias. Such a proxy is not receiver SNR or a validated motion anchor. This is an optional use of available evidence, not a requirement to analyze Block Ack RSSI in every investigation.
+
 ## Retries and sequence spaces
 
 Reconstruct observed attempt chains within capture/interface/channel/link, TA, RA, TID and fragment context. Account for the 12-bit sequence space, reuse, capture gaps, retry flags, time ordering and plausible packet lifetime. Deduplicate duplicate observations only with defensible capture identities. Sequence wrap is not packet loss or a device reset.
@@ -34,6 +36,12 @@ BA followed by RTS/CTS can help delimit an **exchange candidate**. It does not u
 
 ## Useful mechanism-specific views
 
-Choose targeted evidence without a fixed figure count; use figures, tables or text as appropriate: retry-chain tail versus outcome; PHY-mode transitions and response delay; observed transmission burden during a throughput deficit; validated aggregate-size distribution; BA acknowledgment coverage and missing evidence. State frame population, direction, censoring and source rows in captions.
+Choose the view that helps distinguish the relevant explanations. State frame population, direction, eligibility and censoring beside the result. Link to source rows from the evidence entry.
+
+| Question | Main view when supported | What limits the interpretation |
+|---|---|---|
+| Retransmission or rate adaptation | Per-recording retry-chain tail or attempted-rate transition beside independently observed delivery or delay | Mark incomplete chains, channel and peers. If TID or timing is unresolved, retain frame-level observations or show the gap in scope. |
+| Aggregation | Comparable validated aggregate-size distributions and their relationship to the symptom | Label the observed eligibility and how aggregate boundaries were established. Unvalidated grouping supports only a qualified description. |
+| Block Ack | Eligible observed exchanges, matched acknowledgment coverage and unresolved outcomes | Identify variant, link context and sequence mapping. Keep unmatched and ambiguous observations visible as such. |
 
 Sources: [1] https://radiotap.org/fields/A-MPDU%20status.html ; [2] https://www.wireshark.org/docs/dfref/w/wlan.html ; [3] https://inet.omnetpp.org/docs/showcases/wireless/blockack/doc/index.html

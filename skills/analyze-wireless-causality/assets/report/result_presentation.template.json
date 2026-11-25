@@ -1,0 +1,20 @@
+{
+  "schema_version": 3,
+  "summary": "REPLACE_WITH_THE_MAIN_RESULT_AND_ITS_MATERIAL_BOUNDARY",
+  "sections": [
+    {
+      "id": "primary-result",
+      "title": "REPLACE_WITH_A_QUESTION_OR_RESULT_TITLE",
+      "item_ids": ["P1"],
+      "result": "REPLACE_WITH_THE_SUPPORTED_RESULT_AND_ITS_ENGINEERING_MEANING",
+      "limitations": "REPLACE_WITH_A_LIMIT_OR_COUNTEREXAMPLE_THAT_CHANGES_THE_READING",
+      "next_step": "REPLACE_WITH_THE_NEXT_DISCRIMINATING_CHECK_IF_APPLICABLE",
+      "evidence": [{"item_id": "P1", "evidence_index": 0}],
+      "figure_ids": [],
+      "table_ids": [],
+      "claim_ids": []
+    }
+  ],
+  "readings": {},
+  "tables": []
+}

@@ -31,6 +31,10 @@ Represent clock transforms explicitly, such as `t_common = offset_s + scale * t_
 
 Keep coarse application measurements at their actual intervals. Aggregating radio observations onto those intervals is generally preferable to pretending interpolated application values are new high-rate observations.
 
+## Carry measurement meaning into the report
+
+Near the result, identify the measured layer and endpoint, traffic direction, units and the comparison population. Put the independent unit, denominator, valid observation time or alignment uncertainty beside the result when it changes the interpretation. For example, an observer-side drop in captured byte rate can motivate a matched receiver-side check. The source mapping, full topology and clock transform belong in the linked run records.
+
 ## Extending beyond Wi-Fi
 
 Map semantic roles, not spelling. A configured audio bitrate, a Wi-Fi PHY rate and an application goodput are distinct measurements. A timeout counter need not represent audible stutter. An RSSI-like uncalibrated number is not automatically dBm. Transfer comparison and evidence logic only after these distinctions are explicit.

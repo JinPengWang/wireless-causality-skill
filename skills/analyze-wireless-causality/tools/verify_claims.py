@@ -47,6 +47,112 @@ DEFAULT_UNITS = {
 }
 
 
+VERIFICATION_LEVELS = {'source_value', 'primitive_recalculation', 'summary_recalculation', 'tool_output'}
+
+
+def verification_scope(claim):
+    """Validate optional author declarations without certifying their provenance."""
+    result = {'operation': 'not_assessable', 'declared_level': 'unspecified', 'reason': None,
+              'key_claim': False, 'basis_verified': False, 'upstream_derivation_verified': False,
+              'review_flags': []}
+    if 'verification_basis' not in claim:
+        return result
+    basis = claim['verification_basis']
+    if (not isinstance(basis, dict) or not {'level', 'reason'} <= basis.keys()
+            or set(basis) - {'level', 'reason', 'key_claim'}):
+        raise ValueError('verification_basis needs level, reason and optional key_claim')
+    if basis['level'] not in VERIFICATION_LEVELS:
+        raise ValueError('Unknown verification_basis level')
+    reason = basis['reason']
+    if not isinstance(reason, str) or not reason.strip() or reason.strip().startswith(('REPLACE_', 'TODO', 'TBD')):
+        raise ValueError('Explain the source/derivation basis and its review limits')
+    if type(basis.get('key_claim', False)) is not bool:
+        raise ValueError('verification_basis key_claim must be boolean')
+    result.update(declared_level=basis['level'], reason=reason, key_claim=basis.get('key_claim', False))
+    return result
+
+
+def expression_operation(expression):
+    """Describe this expression only; remove a few obvious no-ops, not all algebraic identities.
+
+    Called after expression_value has accepted and evaluated the restricted AST.
+    Even a nontrivial expression does not establish that operands are raw inputs
+    or that an upstream algorithm was independently reimplemented.
+    """
+    def simplify(node):
+        if isinstance(node, ast.Name):
+            return ('name', node.id)
+        if isinstance(node, ast.Constant) and type(node.value) in {int, float}:
+            return ('constant', node.value)
+        if isinstance(node, ast.UnaryOp):
+            child = simplify(node.operand)
+            if isinstance(node.op, ast.UAdd):
+                return child
+            if isinstance(node.op, ast.USub):
+                if child[0] == 'constant':
+                    return ('constant', -child[1])
+                if child[0] == 'negative':
+                    return child[1]
+                return ('negative', child)
+        if isinstance(node, ast.BinOp):
+            left, right = simplify(node.left), simplify(node.right)
+            if left[0] == right[0] == 'constant':
+                a, b = left[1], right[1]
+                if isinstance(node.op, ast.Add):
+                    return ('constant', a+b)
+                if isinstance(node.op, ast.Sub):
+                    return ('constant', a-b)
+                if isinstance(node.op, ast.Mult):
+                    return ('constant', a*b)
+                if isinstance(node.op, ast.Div):
+                    return ('constant', a/b)
+            if isinstance(node.op, ast.Add):
+                if right == ('constant', 0):
+                    return left
+                if left == ('constant', 0):
+                    return right
+            if isinstance(node.op, ast.Sub) and right == ('constant', 0):
+                return left
+            if isinstance(node.op, ast.Mult):
+                if right == ('constant', 1):
+                    return left
+                if left == ('constant', 1):
+                    return right
+            if isinstance(node.op, ast.Div) and right == ('constant', 1):
+                return left
+        return ('calculation',)
+    simplified = simplify(ast.parse(expression, mode='eval').body)
+    return 'value_reference' if simplified[0] == 'name' else 'expression_recalculation'
+
+
+def verification_coverage(results):
+    """Count executed expression operations separately from unverified depth declarations."""
+    def counts(rows):
+        return {'total': len(rows), **{status: sum(r['status'] == status for r in rows)
+                                       for status in ['passed', 'mismatch', 'failed', 'not_checked']}}
+    operations = ['value_reference', 'expression_recalculation', 'manual', 'not_assessable']
+    levels = sorted(VERIFICATION_LEVELS) + ['unspecified']
+    keys = [r for r in results if r['verification_scope']['key_claim']]
+    return {
+        'operations': {name: counts([r for r in results if r['verification_scope']['operation'] == name])
+                       for name in operations},
+        'declared_levels': {name: counts([r for r in results if r['verification_scope']['declared_level'] == name])
+                            for name in levels},
+        'key_claims': {
+            'declared': len(keys),
+            'passed_expression_recalculations': sum(r['status'] == 'passed' and
+                r['verification_scope']['operation'] == 'expression_recalculation' for r in keys),
+            'passed_value_references': sum(r['status'] == 'passed' and
+                r['verification_scope']['operation'] == 'value_reference' for r in keys),
+            'not_checked': sum(r['status'] == 'not_checked' for r in keys),
+            'failed_or_mismatch': sum(r['status'] in {'failed', 'mismatch'} for r in keys),
+            'review_needed': [r['id'] for r in keys if r['status'] != 'passed' or
+                              r['verification_scope']['review_flags']]},
+        'scope': 'Operations describe only the expression evaluated here. Levels, reasons and key-claim '
+                 'selection are author declarations, not verified source/derivation depth. No upstream '
+                 'algorithm, population selection or semantic validity is certified.'}
+
+
 def unit_registry(custom):
     units = dict(DEFAULT_UNITS)
     for name, spec in custom.items():
@@ -184,8 +290,15 @@ def verify(bundle, base):
         if not isinstance(identity, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', identity) or identity in ids:
             raise ValueError('Distinct safe claim ids are required')
         ids.add(identity)
-        result = {'id': identity, 'meaning_verified': False, 'causal_truth_verified': False, 'operands': {}}
+        result = {'id': identity, 'meaning_verified': False, 'causal_truth_verified': False, 'operands': {},
+                  'verification_scope': verification_scope({})}
+        # Selection is independent of a valid depth declaration. Do not hide a
+        # failed key claim when another part of its optional metadata is invalid.
+        basis = claim.get('verification_basis')
+        if isinstance(basis, dict) and type(basis.get('key_claim')) is bool:
+            result['verification_scope']['key_claim'] = basis['key_claim']
         try:
+            result['verification_scope'] = verification_scope(claim)
             if not isinstance(claim.get('statement'), str) or not claim['statement'].strip() or claim['statement'].strip().startswith(('REPLACE_', 'TODO', 'TBD')):
                 raise ValueError('Provide the atomic numerical statement')
             if claim.get('verification', 'automatic') not in {'automatic', 'manual'}:
@@ -194,6 +307,7 @@ def verify(bundle, base):
                 if not claim.get('reason'):
                     raise ValueError('Explain why this numerical claim needs manual verification')
                 result.update(status='not_checked', reason=claim['reason'])
+                result['verification_scope']['operation'] = 'manual'
                 results.append(result)
                 continue
             operands = {}
@@ -227,6 +341,10 @@ def verify(bundle, base):
                                             'source_value': values, 'unit': unit, 'unit_check': unit_check,
                                             'unit_basis': binding['unit_basis']}
             computed = expression_value(claim['expression'], operands)
+            result['verification_scope']['operation'] = expression_operation(claim['expression'])
+            if (result['verification_scope']['declared_level'] in {'primitive_recalculation', 'summary_recalculation'}
+                    and result['verification_scope']['operation'] == 'value_reference'):
+                result['verification_scope']['review_flags'].append('declared_recalculation_is_value_reference')
             target = claim['unit']
             if target not in units or computed.dimensions != units[target][0]:
                 raise ValueError('Expression dimensions do not match the claim unit')
@@ -254,6 +372,7 @@ def verify(bundle, base):
                     result.update(status='failed', reason='Operand artifact changed during verification', arithmetic_verified=False)
     return {'schema_version': 1, 'artifacts': artifact_results, 'claims': results,
             'all_arithmetic_checked': bool(results) and all(r['status'] == 'passed' for r in results),
+            'verification_coverage': verification_coverage(results),
             'scope': 'Hashes, locations, declared unit algebra and arithmetic only. Meaning, population selection, completeness of claim mapping and causal truth require review.'}
 
 

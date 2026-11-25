@@ -42,6 +42,28 @@ python -B "<skill_root>/tools/verify_claims.py" --request logs/numeric_claims.js
 
 Per-claim outputs preserve source values, locators, units, expression and errors. Wrong numbers produce `mismatch`; invalid inputs/expressions produce `failed`. The CLI returns nonzero for those results while saving the diagnostic output. Files are checked again for changes during verification. A manual claim uses `verification: manual` with a reason and remains `not_checked` by this tool. Figures and textual evidence are valid evidence carriers, but do not become automatically verified numerical values through an image/file hash.
 
+## Verification depth and key-claim coverage
+
+For new retained analyses, explain the depth of the checks underlying the main conclusions. An identity expression such as `value` is a valid source-value agreement check; it does not independently recompute the cited value's upstream derivation. Do not describe an all-identity bundle as independent recalculation of all original measurements. Complex estimators may remain precise references to outputs from separately tested tools; duplicating every estimator is not required.
+
+Optional per-claim metadata makes this distinction explicit without changing schema version 1 or invalidating older bundles:
+
+```json
+"verification_basis": {
+  "level": "primitive_recalculation",
+  "reason": "Observed byte count divided by measured duration; source selection reviewed separately",
+  "key_claim": true
+}
+```
+
+`level` is an author declaration: `source_value` for a directly cited measurement/result field, `primitive_recalculation` for arithmetic from underlying counts/amounts/durations, `summary_recalculation` for arithmetic from lower-level results, or `tool_output` for a cited estimator/analysis output. Supply a resolved `reason` locating or explaining that basis and its review limits; for `tool_output`, identify the tool and relevant validation evidence in the claim's linked provenance. The checker does not certify any of these descriptions. Omitted metadata remains `unspecified`; `key_claim` defaults to false and is not inferred from prose.
+
+Select key claims because they determine the executive summary, material device contrasts or proposed actions. Prioritize recomputing their simple denominators, formulas and run/condition summaries where the required primitives exist. For example, with byte and second operand units, `octets / duration` can be checked in `Mbit/s`; unit scaling already supplies the byte-to-bit and rate conversion. A count ratio can be checked in `%` without adding a second factor of 100. Retain the source-row/filter mapping; arithmetic cannot validate that population selection. When a key claim remains a source/tool-output reference, explain why that depth is adequate or what additional review remains. Do not manufacture a deeper check merely to increase a coverage count.
+
+Outputs add `verification_scope` per claim and `verification_coverage` for the bundle. `operation` records only the work this checker performed: `value_reference`, `expression_recalculation`, `manual` or `not_assessable`. A small syntactic simplifier treats obvious no-ops such as `x + 0`, `x * 1` and nested equivalents as value references; it is not a complete algebraic identity detector. A declared primitive/summary recalculation that is only such a reference gets a review flag while retaining its valid arithmetic status. Nontrivial arithmetic still does not prove the operands are raw or the algorithm was independently reimplemented.
+
+Coverage counts executed expression operations separately from declared levels and author-selected key claims, preserving passed, mismatched, failed and unchecked totals. A correctly typed boolean `key_claim` selection remains counted if the rest of its basis is invalid; that failed claim stays in the key-claim failure/review list without accepting the invalid level or reason. `basis_verified` and `upstream_derivation_verified` remain false. A passed expression count is not a count of independently verified original measurements; the reviewer must check the declared basis, key-claim selection and whether the achieved depth is enough for the conclusion. Existing hashes/locators/arithmetic/semantic-review distinctions continue to apply.
+
 ## Ledger v3 and legacy v2
 
 Use `assets/evidence_ledger.template.json` for new work. V3 retains the v2 core fields (`question`, `scope`, `measurement_contract`, phenomena, findings, limitations and reproduction) and adds:
@@ -64,7 +86,7 @@ Legacy v2 ledgers remain readable. They do not receive v3 numerical or assessmen
 
 ## Separate analysis from presentation
 
-`evidence_model.py` validates the ledger independently of rendering. `write_report.py` exports a presentation-independent JSON model (ledger plus verification results), Markdown or offline HTML. The reader editions share one semantic rendering path, with a summary/body and linked audit appendix:
+`evidence_model.py` validates the ledger independently of rendering. `write_report.py` exports a presentation-independent JSON model with the ledger and verification results, Markdown or offline HTML. New result-oriented reader editions select sections and their evidence with presentation v3. The same ledger, verification and export commands support earlier presentations.
 
 ```text
 python -B "<skill_root>/tools/write_report.py" --ledger logs/evidence_ledger.json --format json --output results/analysis.json
@@ -74,7 +96,7 @@ python -B "<skill_root>/tools/write_report.py" --ledger logs/evidence_ledger.jso
 
 Reader editions have English and Chinese labels. Other languages supply `--presentation labels.json` with matching `language` and a complete `labels` mapping; exact keys are in `report_labels.EN` (also re-exported by `write_report.py`). Statement content must itself be authored in the requested language. JSON export does not impose a presentation language. See [report-design.md](report-design.md) for summary selection, claim-backed numeric tables, theme overrides, offline HTML, optional Chromium PDF export and actual visual-review requirements. Other document formats require separate exporters. Do not rename a file or mark an unimplemented/unreviewed export as complete.
 
-Renderers retain exact claim values, formulas, units and locators in a complete audit JSON sidecar, linked from compact appendix entries; the JSON analysis export also retains complete source vectors. Reader prose does not repeat long arrays. Matching Markdown/HTML editions share the same sidecar, and differing existing audit records are protected from replacement. Presentation tables round only the displayed value and link back to the original claim. Material limitations/counterevidence remain in the body. HTML includes a protected-artifact manifest so layout outputs cannot replace source/claim/provenance files. Layout review does not certify numerical or scientific meaning, and a recorded ledger assessment does not automatically certify a newly rendered artifact.
+Renderers retain the complete ledger, exact claim values, formulas, units and locators in the linked audit JSON sidecar. The JSON analysis also retains complete source vectors. In presentation v3, a result section refers to selected existing evidence entries and displayed claims. Choose the closest available result locator for each conclusion. Keep the material limitations and counterevidence visible in the reader's section, and use the audit for the full inventories and checks. Matching Markdown/HTML editions share the same sidecar, and differing existing audit records are protected from replacement. Presentation tables round only the displayed value and link to a visible claim entry. HTML includes a protected-artifact manifest. Review the claims and visual rendering of each newly exported artifact separately.
 
 All referenced artifacts are protected against output collisions. Keep source hashes, adapter code, configuration, model versions, commands and limitations with the run. Finishing the renderer does not mean the scientific question, requested checks or requested export formats have all been satisfied.
 

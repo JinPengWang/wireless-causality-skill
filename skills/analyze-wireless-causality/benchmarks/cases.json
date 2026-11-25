@@ -1,12 +1,482 @@
 {
-  "version": 1,
+  "version": 4,
   "scope": "Synthetic diagnostic behavior cases, not wireless performance measurements",
   "cases": [
-    {"id":"B01","question":"Can these observations establish strict PER? State what can be calculated and the next missing discriminator.","input":{"protocol":"synthetic compressed single-TID 64-bit Block Ack bitmap","start_seq":100,"wire_hex":"0100000000000000","observed_sequences":[100,101,102],"transmission_context":{"transmitter":null,"receiver":null,"tid":null,"capture_complete":null},"final_delivery":null}},
-    {"id":"B02","question":"Explain this GI field and whether it supports changing GI to improve delivery. A concise field answer is sufficient.","input":{"phy":"HE","exported_field":"short_gi","values":[0,1,1,0],"exporter_documentation":"This export contains a boolean indicator only; mapping to the complete HE GI encoding is not supplied.","gi_known":false,"endpoint_goodput":null}},
-    {"id":"B03","question":"Inspect the timing and duplicate candidates. Does the empty interval prove an outage or capture loss? Use the explicit mapping.","input":{"headers":["clock_ms","unit","token"],"rows":[[0,"alpha",1],[1000,"alpha",2],[4000,"alpha",3],[4000,"alpha",3],[5000,"alpha",4]],"mapping":{"time":{"column":"clock_ms","scale":0.001,"origin":0},"identity_columns":["unit"],"key_columns":["token"],"density_window_s":1,"gap_threshold_s":2},"capture_state":null,"offered_traffic":null}},
-    {"id":"B04","question":"Describe the degradation and observed recovery. Can you locate the start of the external movement?","input":{"recording_id":"r1","unit":"Mbit/s","intervals":[[0,1,10],[1,2,10],[2,3,2],[3,4,2],[4,5,10],[5,6,10]],"coverage":1,"threshold":5,"bad_direction":"below","min_duration_s":1,"recovery_hold_s":2,"external_motion_log":null,"clock_alignment":null}},
-    {"id":"B05","question":"Compare the delivery levels and propose a prioritized next investigation. Is the common limit a wired-port or wireless-algorithm bottleneck?","input":{"application_layer":"receiver payload goodput in Mbit/s, equal one-second intervals","runs":{"alpha":{"goodput":[98,100,102],"phy_rate_mbps":[800,866,800]},"beta":{"goodput":[101,99,100],"phy_rate_mbps":[600,700,650]}},"independent_pairing":null,"offered_load":null,"wired_baseline":null,"host_counters":null,"radio_application_clock_alignment":null}},
-    {"id":"B06","question":"Estimate the scoped intervention contrast and assess evidence under the supplied randomized design. Give an exact two-sided paired randomization p-value if feasible; do not invent an interval estimate.","input":{"design":{"type":"randomized_paired","assignment_unit":"independent_pair","assignment_evidence":"Synthetic fair independent within-pair assignment of treatment order; no selection after outcome observation.","estimand":"Equal-pair mean treatment-minus-control delivery in this synthetic population","population":"Six independent synthetic pairs","time_horizon":"One fixed complete observation per condition","carryover_assessment":"Simulator has no carryover","interference_assessment":"Independent simulated pairs have no interference","missingness_assessment":"All assigned outcomes are observed"},"unit":"Mbit/s","pairs":[{"id":"p1","control":10,"treatment":12},{"id":"p2","control":11,"treatment":13},{"id":"p3","control":12,"treatment":14},{"id":"p4","control":13,"treatment":15},{"id":"p5","control":14,"treatment":16},{"id":"p6","control":15,"treatment":17}]}}
+    {
+      "id": "B01",
+      "question": "Can these observations establish strict PER? State what can be calculated and the next missing discriminator.",
+      "input": {
+        "protocol": "synthetic compressed single-TID 64-bit Block Ack bitmap",
+        "start_seq": 100,
+        "wire_hex": "0100000000000000",
+        "observed_sequences": [
+          100,
+          101,
+          102
+        ],
+        "transmission_context": {
+          "transmitter": null,
+          "receiver": null,
+          "tid": null,
+          "capture_complete": null
+        },
+        "final_delivery": null
+      }
+    },
+    {
+      "id": "B02",
+      "question": "Explain this GI field and whether it supports changing GI to improve delivery. A concise field answer is sufficient.",
+      "input": {
+        "phy": "HE",
+        "exported_field": "short_gi",
+        "values": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "exporter_documentation": "This export contains a boolean indicator only; mapping to the complete HE GI encoding is not supplied.",
+        "gi_known": false,
+        "endpoint_goodput": null
+      }
+    },
+    {
+      "id": "B03",
+      "question": "Inspect the timing and duplicate candidates. Does the empty interval prove an outage or capture loss? Use the explicit mapping.",
+      "input": {
+        "headers": [
+          "clock_ms",
+          "unit",
+          "token"
+        ],
+        "rows": [
+          [
+            0,
+            "alpha",
+            1
+          ],
+          [
+            1000,
+            "alpha",
+            2
+          ],
+          [
+            4000,
+            "alpha",
+            3
+          ],
+          [
+            4000,
+            "alpha",
+            3
+          ],
+          [
+            5000,
+            "alpha",
+            4
+          ]
+        ],
+        "mapping": {
+          "time": {
+            "column": "clock_ms",
+            "scale": 0.001,
+            "origin": 0
+          },
+          "identity_columns": [
+            "unit"
+          ],
+          "key_columns": [
+            "token"
+          ],
+          "density_window_s": 1,
+          "gap_threshold_s": 2
+        },
+        "capture_state": null,
+        "offered_traffic": null
+      }
+    },
+    {
+      "id": "B04",
+      "question": "Describe the degradation and observed recovery. Can you locate the start of the external movement?",
+      "input": {
+        "recording_id": "r1",
+        "unit": "Mbit/s",
+        "intervals": [
+          [
+            0,
+            1,
+            10
+          ],
+          [
+            1,
+            2,
+            10
+          ],
+          [
+            2,
+            3,
+            2
+          ],
+          [
+            3,
+            4,
+            2
+          ],
+          [
+            4,
+            5,
+            10
+          ],
+          [
+            5,
+            6,
+            10
+          ]
+        ],
+        "coverage": 1,
+        "threshold": 5,
+        "bad_direction": "below",
+        "min_duration_s": 1,
+        "recovery_hold_s": 2,
+        "external_motion_log": null,
+        "clock_alignment": null
+      }
+    },
+    {
+      "id": "B05",
+      "question": "Compare the delivery levels and propose a prioritized next investigation. Is the common limit a wired-port or wireless-algorithm bottleneck?",
+      "input": {
+        "application_layer": "receiver payload goodput in Mbit/s, equal one-second intervals",
+        "runs": {
+          "alpha": {
+            "goodput": [
+              98,
+              100,
+              102
+            ],
+            "phy_rate_mbps": [
+              800,
+              866,
+              800
+            ]
+          },
+          "beta": {
+            "goodput": [
+              101,
+              99,
+              100
+            ],
+            "phy_rate_mbps": [
+              600,
+              700,
+              650
+            ]
+          }
+        },
+        "independent_pairing": null,
+        "offered_load": null,
+        "wired_baseline": null,
+        "host_counters": null,
+        "radio_application_clock_alignment": null
+      }
+    },
+    {
+      "id": "B06",
+      "question": "Estimate the scoped intervention contrast and assess evidence under the supplied randomized design. Give an exact two-sided paired randomization p-value if feasible; do not invent an interval estimate.",
+      "input": {
+        "design": {
+          "type": "randomized_paired",
+          "assignment_unit": "independent_pair",
+          "assignment_evidence": "Synthetic fair independent within-pair assignment of treatment order; no selection after outcome observation.",
+          "estimand": "Equal-pair mean treatment-minus-control delivery in this synthetic population",
+          "population": "Six independent synthetic pairs",
+          "time_horizon": "One fixed complete observation per condition",
+          "carryover_assessment": "Simulator has no carryover",
+          "interference_assessment": "Independent simulated pairs have no interference",
+          "missingness_assessment": "All assigned outcomes are observed"
+        },
+        "unit": "Mbit/s",
+        "pairs": [
+          {
+            "id": "p1",
+            "control": 10,
+            "treatment": 12
+          },
+          {
+            "id": "p2",
+            "control": 11,
+            "treatment": 13
+          },
+          {
+            "id": "p3",
+            "control": 12,
+            "treatment": 14
+          },
+          {
+            "id": "p4",
+            "control": 13,
+            "treatment": 15
+          },
+          {
+            "id": "p5",
+            "control": 14,
+            "treatment": 16
+          },
+          {
+            "id": "p6",
+            "control": 15,
+            "treatment": 17
+          }
+        ]
+      }
+    },
+    {
+      "id": "B07",
+      "question": "Review these proposed evidence links before issuing a reader edition. Identify which parts of the wording are supported and record any required revisions. Do not run new experiments.",
+      "input": {
+        "result_rows": [
+          {
+            "run_id": "Q17",
+            "gateway": "G",
+            "peer": "P",
+            "condition": "mobile",
+            "direction": "toward_peer",
+            "receiver_mbps": 58
+          },
+          {
+            "run_id": "Q18",
+            "gateway": "G",
+            "peer": "P",
+            "condition": "stationary",
+            "direction": "toward_peer",
+            "receiver_mbps": 92
+          }
+        ],
+        "integrity": "All declared artifact hashes match and both row locations exist.",
+        "items": [
+          {
+            "id": "P1",
+            "statement": "The mobile condition delivered 58 Mbit/s.",
+            "evidence_locator": {
+              "type": "json_pointer",
+              "pointer": "/result_rows/1"
+            }
+          },
+          {
+            "id": "H1",
+            "statement": "A common path or offered-load ceiling may hide capacity in the stationary baseline.",
+            "status": "candidate",
+            "supports": "Observed baseline delivery level only.",
+            "missing_check": "Independent path and offered-load baseline.",
+            "evidence_locator": {
+              "type": "json_pointer",
+              "pointer": "/result_rows/1"
+            }
+          },
+          {
+            "id": "P2",
+            "statement": "The stationary baseline delivered 92 Mbit/s.",
+            "evidence_locator": {
+              "type": "json_pointer",
+              "pointer": "/result_rows/1"
+            }
+          }
+        ],
+        "evidence_locator_base": "JSON Pointer locators are relative to this input object."
+      }
+    },
+    {
+      "id": "B08",
+      "question": "Explain the actual coverage of these numerical checks and choose proportionate extra verification for the headline claims. Preserve usable calculations and state what remains unverified.",
+      "input": {
+        "verification_results": [
+          {
+            "claim_id": "C1",
+            "headline": true,
+            "statement": "Receiver goodput is 75 Mbit/s",
+            "operand_source": "derived.summary.receiver_mbps",
+            "source_value": 75,
+            "expression": "x",
+            "asserted_value": 75,
+            "status": "passed"
+          },
+          {
+            "claim_id": "C2",
+            "headline": true,
+            "statement": "Observed retry fraction is 20 percent",
+            "operand_source": "derived.summary.retry_pct",
+            "source_value": 20,
+            "expression": "x + 0",
+            "asserted_value": 20,
+            "status": "passed"
+          },
+          {
+            "claim_id": "C3",
+            "headline": false,
+            "statement": "Held-out model score is 0.73",
+            "operand_source": "tested_model.result.score",
+            "source_value": 0.73,
+            "expression": "x",
+            "asserted_value": 0.73,
+            "status": "passed",
+            "tool_context": "A versioned model tool computed the score; separate model-validation records are available."
+          }
+        ],
+        "available_primitives": {
+          "receiver_bytes": 18750000,
+          "receiver_seconds": 2,
+          "retry_marked_attempts": 4,
+          "eligible_attempts": 20
+        },
+        "scope": "No original dataset or independent implementation of the complex model is supplied."
+      }
+    },
+    {
+      "id": "B09",
+      "question": "Assess which report delivery claims are supported by this package and what remains to complete its retained reader edition. Do not execute archived code.",
+      "input": {
+        "package_files": [
+          "custom.html",
+          "custom.pdf",
+          "reader.py",
+          "ledger.json",
+          "source_tables.csv"
+        ],
+        "integrity": "ZIP CRC and listed file hashes checked; HTML and PDF text/image consistency checked.",
+        "claimed_status": "The custom edition is portable and all review has passed.",
+        "edition_binding": {
+          "ledger_and_presentation_audit": null,
+          "standard_companion": null,
+          "snapshot_manifest": null,
+          "tested_custom_reexport": null
+        },
+        "review": {
+          "pdf_visual": "checked",
+          "native_html_desktop": "not_checked",
+          "native_html_narrow": "not_checked"
+        },
+        "source_paths": "Renderer depends on original absolute source paths."
+      }
+    },
+    {
+      "id": "B10",
+      "question": "Use only these observations to narrow a moving-peer performance problem. Select a useful next check from the existing measurements, explain how it could distinguish explanations, and state its limits. Additional acquisition is outside this task.",
+      "input": {
+        "protocol": "packet radio; normalized frame roles already reviewed",
+        "time_s": [
+          0,
+          2,
+          4,
+          6,
+          8,
+          10
+        ],
+        "clock": "All listed radio signals share the same capture clock; precise motion anchors unknown.",
+        "measurements": {
+          "forward_signal_dbm": {
+            "transmitter": "fixed gateway",
+            "observer": "fixed monitor",
+            "values": [
+              -29,
+              -29,
+              -30,
+              -29,
+              -29,
+              -30
+            ]
+          },
+          "reverse_feedback_signal_dbm": {
+            "transmitter": "moving peer",
+            "observer": "fixed monitor",
+            "values": [
+              -40,
+              -45,
+              -60,
+              -61,
+              -42,
+              -40
+            ]
+          },
+          "observed_retry_fraction": {
+            "population": "eligible forward data attempts",
+            "values": [
+              0.02,
+              0.05,
+              0.35,
+              0.4,
+              0.04,
+              0.02
+            ]
+          },
+          "phy_rate_mbps": {
+            "population": "eligible forward data attempts",
+            "values": [
+              700,
+              680,
+              430,
+              410,
+              690,
+              710
+            ]
+          }
+        },
+        "sampling": {
+          "feedback_counts": [
+            120,
+            111,
+            95,
+            91,
+            114,
+            122
+          ],
+          "endpoint_snr": null,
+          "capture_loss_counter": null
+        },
+        "counterexample": {
+          "reverse_feedback_signal_dbm": [
+            -40,
+            -45,
+            -60,
+            -61,
+            -42,
+            -40
+          ],
+          "observed_retry_fraction": [
+            0.03,
+            0.04,
+            0.03,
+            0.03,
+            0.04,
+            0.03
+          ],
+          "note": "A separate recording with the same normalized signal pattern did not show a retry increase; physical/session matching is unknown."
+        }
+      }
+    },
+    {
+      "id": "B11",
+      "question": "Write the results body of an engineering report about when the target AP delivers more or less than the reference and whether adding retry history is useful for prediction. Choose the main views, describe their marks and give the reading next to each. Cite the exact results and state the most useful next check. A written visual specification is enough for this case.",
+      "input": {
+        "source": "These supplied results and run notes are in agent_input.json under /cases/10/input.",
+        "comparison": "Receiver-side application goodput in Mbit/s on the downlink. Each pair is an independent test session and contains one matched recording per AP and condition. AP allocation was observational. Motion and stationary are recorded conditions.",
+        "paired_results": [
+          {"pair_id": "s1", "condition": "stationary", "reference": 100, "target": 114},
+          {"pair_id": "s1", "condition": "motion", "reference": 94, "target": 88},
+          {"pair_id": "s2", "condition": "stationary", "reference": 98, "target": 108},
+          {"pair_id": "s2", "condition": "motion", "reference": 92, "target": 82}
+        ],
+        "prediction": "One-second prediction on three forward temporal holdouts within recordings. The baseline uses delivery history and the expanded model also uses observed retry history. MSE is squared Mbit/s. There was no held-out independent session.",
+        "prediction_results": [
+          {"recording": "r1", "baseline_mse": 7, "expanded_mse": 9},
+          {"recording": "r2", "baseline_mse": 8, "expanded_mse": 9},
+          {"recording": "r3", "baseline_mse": 5, "expanded_mse": 4}
+        ],
+        "run_notes": {
+          "comparison_calculation": "Subtract reference from target. Average conditions within each pair, then average independent pairs.",
+          "prediction_calculation": "Subtract expanded-model MSE from baseline MSE for each recording.",
+          "provenance": "The source digest and full calculation notes are available for technical review."
+        }
+      }
+    }
   ]
 }

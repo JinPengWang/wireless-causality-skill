@@ -22,6 +22,8 @@ Choose the analysis question and delivery requirements independently. Apply the 
 
 Resolve delivery separately: a concise response, a structured brief, or a formal report in the requested language/formats. A purely descriptive formal report can have `findings: []`; PDF delivery adds export and layout checks, not a mechanism requirement. Record `task`, `investigation.requested_scope`, `report_language` and `report_formats` in the existing manifest when maintaining a run. Assess question completeness against the requested question; an unasked causal effect does not make a completed descriptive answer partial.
 
+Use the references that answer the engineering question. For comparisons across devices or conditions, use [comparisons and events](references/comparison-and-events.md) and inspect matched support and meaningful exceptions. For dips and recovery, use the event measures in that reference and [end-to-end investigation](references/end-to-end-investigation.md) for timing and layer checks. For 802.11 retransmission and rate adaptation, use [Wi-Fi frame analysis](references/wifi-analysis.md) and choose a view the capture can support.
+
 ## 1. Separate reusable knowledge from each investigation
 
 Keep three layers distinct:
@@ -123,6 +125,7 @@ Prefer a small number of readable lines or faceted panels. Show the full cohort 
 python -B "<skill_root>/tools/compare_runs.py" --windows logs/windows.json --output logs/comparison.json --reference <entity>
 python -B "<skill_root>/tools/plot_windows.py" --windows logs/windows.json --output-dir results/distributions --mode distribution
 python -B "<skill_root>/tools/plot_windows.py" --windows logs/windows.json --output-dir results/timelines --mode timeline
+python -B "<skill_root>/tools/plot_results.py" --comparison logs/comparison.json --output-dir results/comparison_figures
 ```
 
 The built-in timeline plots use separate source-relative axes, not automatic event alignment. Add a reviewed alignment adapter when external anchors exist. The comparison tool operates on declared independent pairs and conditions; it cannot verify independence from names. Inspect its condition-level contrasts and unmatched cells before interpreting the pooled contrast. A matching metric name and unit alone do not establish compatible estimands.
@@ -144,6 +147,8 @@ Use [references/evidence-and-causality.md](references/evidence-and-causality.md)
 For every candidate, name the phenomena it explains, its falsifiable prediction, strongest alternative explanation, existing counterevidence and next distinguishing check. Add temporal ordering, negative controls and expected affected outcomes where observable. Trace a proposed mechanism to the measured symptom. A vendor difference or an extreme parameter is not sufficient by itself.
 
 For high-priority candidates, link executed checks to specific result locations and separate them from planned measurements. When improvement directions are requested, state who can control the proposed change, the observable validation signal, known tradeoffs and the result that would lower its priority. Use the existing candidate/evidence fields; see the example in [references/end-to-end-investigation.md](references/end-to-end-investigation.md).
+
+For selected diagnostic questions, use the existing manifest's method rationale and validation plan to connect competing predictions, measurement roles, feasible checks and the decision each result could change. Update that plan with located results, non-discriminating outcomes and remaining branches. See the bounded planning workflow in [references/end-to-end-investigation.md](references/end-to-end-investigation.md); initial exploration and descriptive answers do not require a mechanism plan.
 
 Inspect response magnitude, delay, convergence, hysteresis and recovery where phase timing and sampling permit. Compare before/during/after only when those phases are defensible. Retain unmatched context as descriptive evidence rather than presenting it as a counterfactual.
 
@@ -179,9 +184,17 @@ When an intervention effect is requested but not identifiable, retain `not_ident
 
 ## 9. Check claims and deliver a reproducible answer
 
+For a requested engineering report, read [report design](references/report-design.md). Open with the decision-relevant result and its scope. Organize the body around engineering questions so the finding, main comparison or figure, interpretation, material uncertainty and useful next check can be understood together. Include executed diagnostics that change the conclusion, including contrary, null or unstable results. Report an intervention estimate only at the scope supported by the design. Use the [causal reporting guidance](references/causal-investigation.md#report-executed-results) to distinguish observed contrasts, associations, prediction and intervention effects.
+
+Choose figures to answer the question about magnitude, timing or the competing explanation. Reuse normalized window plots and use `tools/plot_results.py` for supported existing comparison or causal outputs. Put a reading beside each selected figure or table that points to the relevant marks, gives the magnitude or pattern within the measured scope and explains the practical consequence. Keep evidence that affects the conclusion in the section and link to its exact location. Store detailed calculations, locators, hashes and execution records in the linked audit.
+
 For retained structured analyses and reports, read [references/evidence-claims.md](references/evidence-claims.md) and create a version 3 ledger from `<skill_root>/assets/evidence_ledger.template.json`; old v2 ledgers remain readable without pretending they received the new checks. A concise field explanation needs only the relevant source attribution and uncertainty, without creating report artifacts.
 
-For each numerical claim, record an atomic statement, exact data location, field, unit, measurement basis, calculation and justified tolerance in `assets/numeric_claims.template.json` or the ledger's embedded bundle. Split compound claims into separately supported components. Keep source-row mappings for derived results. Use the checker to recompute supported formulas:
+For each numerical claim, record an atomic statement, exact data location, field, unit, measurement basis, calculation and justified tolerance in `assets/numeric_claims.template.json` or the ledger's embedded bundle. Split compound claims into separately supported components. Keep source-row mappings for derived results.
+
+For new retained reports, declare the verification basis and identify key claims. Prefer primitive/formula or run-summary checks for key simple derived quantities; direct source reads and tested complex-tool outputs remain valid. Report actual expression operations separately from declared source depth and never describe a value-reference pass as independent upstream recomputation. See [references/evidence-claims.md](references/evidence-claims.md) for the optional fields and coverage boundaries.
+
+Use the checker to recompute supported formulas:
 
 ```text
 python -B "<skill_root>/tools/verify_claims.py" --request logs/numeric_claims.json --output logs/claim_checks.json
@@ -189,11 +202,11 @@ python -B "<skill_root>/tools/verify_claims.py" --request logs/numeric_claims.js
 
 Distinguish file integrity, locator existence, numerical agreement and substantive semantic/causal review. Hashes and successful arithmetic do not prove that the claim's wording, population or causal interpretation is correct. Review unregistered numbers in prose, tables and figure annotations; mark manual/unfinished checks accordingly.
 
+For key diagnostic statements and visuals, record the support actually inspected in optional `claim_review.records`; see [references/diagnostic-review.md](references/diagnostic-review.md). Bind records to existing item/figure/table IDs and evidence entries. A consistent review may document partial or absent mechanism support; it does not require a positive finding. Shared evidence or repeated methods prompt inspection, not automatic rejection.
+
 Link findings to observed phenomena. For every mechanism candidate include its prediction, strongest alternative, existing counterevidence and next discriminating check. A validated mechanism or scoped intervention effect needs explicit design, replication, reviewer assessment and a located result. Preserve unresolved and refuted candidates as appropriate.
 
-Choose text, tables or figures according to the evidence. For each key figure or table in a formal report, place a short reading beside it. Point to the panel, curve or cells that answer the question, state the observed pattern or counterexample, and explain its practical meaning within the measured population, endpoint and time range. Report a weak or inconclusive comparison when appropriate. Keep population, axes, units, window, weighting, selection and uncertainty in the caption or table note. Explain visual encodings locally and check that the displayed data support the reading. Use the stable-ID and reading contract in [report-design.md](references/report-design.md) for new reader editions.
-
-For a requested report, read [references/report-design.md](references/report-design.md) before composing it. Keep analysis results separate from presentation. Choose language and export formats from the task; when report formats are unspecified, retain JSON and provide editable Markdown plus an offline HTML reading edition. Resolve `<skill_root>/assets/report/presentation.template.json` with explicitly selected summary IDs, short item titles and optional claim-backed tables. Use the shared report theme for bundled and run-specific plots. Do not place raw markup or large audit records inside prose fields.
+For new engineering reports, use `assets/report/result_presentation.template.json` for presentation v3. Fill ordered result sections and select their evidence, visuals and claim references from the validated ledger and presentation catalog. Use the shared report theme for bundled and run-specific plots. Choose language and formats from the request. When formats are unspecified, retain the JSON analysis and provide editable Markdown and offline HTML. Existing presentation v1/v2 configurations and the default CLI retain their original display contracts.
 
 ```text
 python -B "<skill_root>/tools/write_report.py" --ledger logs/evidence_ledger.json --format json --output results/analysis.json
@@ -202,13 +215,13 @@ python -B "<skill_root>/tools/write_report.py" --ledger logs/evidence_ledger.jso
 python -B "<skill_root>/tools/check_report_layout.py" --html results/diagnosis.html --output logs/layout_checks.json --preview-dir results/previews
 ```
 
+For new retained HTML editions, resolve `assets/report/reader_edition_request.template.json` and run `tools/check_reader_edition.py --request logs/reader_edition_request.json --output logs/reader_edition_checks.json`. This shared check binds the edition and checks declared content, table values, readings and image bytes; it does not certify visual or scientific meaning. Custom layouts use the same contract and retain a frozen standard companion for portable export; arbitrary custom-layout re-export remains unsupported. See [references/report-design.md](references/report-design.md).
+
 For a retained reader edition, freeze the same ledger and presentation used for the export: `python -B "<skill_root>/tools/snapshot_report.py" --ledger logs/evidence_ledger.json --presentation logs/presentation.json --export-audit results/diagnosis.audit.json --output-dir results/frozen`. If the original export used `--theme`, pass that theme file to the snapshot too. The audit binds the edition to its ledger, presentation and effective theme. New snapshots preserve the instruction bytes as `skill/skill_instructions.md`. Use an exact matching `--source-root` to recover a historical renderer; preserve existing packages and recorded evidence hashes. See [references/report-design.md](references/report-design.md).
 
 For subsequent exports, including after moving the package, run its `reexport.py` with the chosen Python and `--output-dir <fresh_directory_outside_package>`. It verifies hashes, reapplies the packaged configuration and checks new reader settings against the source edition when its audit was supplied. Inspect each new export's content and layout separately.
 
-Organize the answer around the requested scope, measurement limits and supported results. For diagnosis, include prioritized explanations, counterevidence and discriminating next checks; for descriptive work, report the comparisons without manufacturing mechanisms. Report normal behavior or insufficient discrimination when that is the result. Keep effect magnitude, statistical evidence and practical importance separate.
-
-Use a short executive summary, readable analysis body and linked audit appendix. Keep important limitations, failed/null results and counterevidence in the body. Move repeated numerical checks, exact locators, hashes and execution metadata to the appendix. Number figures/tables consistently; keep table values tied to verified claims and declared units. Split dense plots and wide tables without omitting comparison objects. Do not impose fixed page, word or figure counts.
+Scale the report to the questions and evidence. A descriptive report can close with the comparison and applicable uncertainty. For diagnosis, show which checks changed the priority of competing explanations, what remains unresolved and the most useful discriminating check. Give a normal or inconclusive result the same visibility when it answers the question.
 
 Inspect the actual rendering at desktop and narrow widths, and review charts at their final display size. For requested PDF, use the layout tool's optional `--pdf` with an existing compatible Chromium browser and inspect pagination separately. Automatic structural checks, first-viewport screenshots, PDF creation and manual visual review are distinct results. Record the reviewed artifact hashes and scope; a missing browser or an unfinished visual check cannot be reported as a passed layout. Other requested formats require separate validated exporters.
 

@@ -1,11 +1,12 @@
 """Prepare reproducible synthetic cases; behavior must be reviewed separately."""
 import argparse
+from collections import defaultdict
 import csv
 from pathlib import Path
 import sys
 from common import read_json, sha256, write_json
 from causal_analysis import analyze
-from compare_runs import summarize
+from compare_runs import paired_compare, summarize
 from detect_events import detect
 from quality_profile import profile
 from wifi_frames import observed_ba_status
@@ -20,16 +21,43 @@ def windows(identity, intervals, unit='Mbit/s'):
             for a,b,v in intervals]
 
 
+def result_reference(case, case_index):
+    source_pointer = f'/cases/{case_index}/input'
+    rows = []
+    for pair in case['paired_results']:
+        for entity in ('reference', 'target'):
+            identity = f"{pair['pair_id']}_{pair['condition']}_{entity}"
+            for row in windows(identity, [(0, 1, pair[entity])]):
+                rows.append({**row, 'entity': entity, 'condition': pair['condition'], 'pair_id': pair['pair_id']})
+    comparison = paired_compare(summarize(rows), 'reference')[0]
+    by_condition = defaultdict(list)
+    for contrast in comparison['condition_contrasts']:
+        by_condition[contrast['condition']].append(contrast['target_minus_reference'])
+    return {
+        'paired_result': comparison,
+        'paired_source_pointer': source_pointer+'/paired_results',
+        'mean_difference_by_condition': {condition: sum(values)/len(values) for condition, values in by_condition.items()},
+        'prediction': [
+            {'recording': row['recording'], 'delta_mse': row['baseline_mse']-row['expanded_mse'],
+             'pointer': f'{source_pointer}/prediction_results/{index}'}
+            for index, row in enumerate(case['prediction_results'])
+        ],
+    }
+
+
 def prepare(output):
     target=Path(output)
     if target.exists() or target.is_symlink(): raise ValueError('Use a fresh benchmark directory')
     target=target.resolve()
     if target == SKILL or SKILL in target.parents or target in SKILL.parents:
         raise ValueError('Use a run directory outside the installed skill')
-    sources=[SKILL/'benchmarks'/'cases.json',SKILL/'benchmarks'/'rubric.json',SKILL/'SKILL.md']
-    # Record the full declared reference/tool surface, including imported helpers.
+    sources=[SKILL/'benchmarks'/'cases.json',SKILL/'benchmarks'/'rubric.json',
+             SKILL/'benchmarks'/'README.md',SKILL/'SKILL.md',SKILL/'SKILL.zh-CN.md',
+             SKILL/'agents'/'openai.yaml',SKILL/'tools'/'requirements.txt']
+    # Record the declared instructions, references, templates and runtime sources.
     # Historical logs/results and test fixtures are deliberately outside this scope.
     sources += sorted((SKILL/'references').rglob('*.md'))
+    sources += sorted(p for p in (SKILL/'assets').rglob('*') if p.is_file() and p.suffix in {'.json', '.css'})
     sources += sorted(p for p in (SKILL/'tools').glob('*.py') if not p.name.startswith('test_'))
     before={str(p):sha256(p) for p in sources}
     cases=read_json(sources[0]); rubric=read_json(sources[1]); byid={c['id']:c['input'] for c in cases['cases']}
@@ -66,7 +94,8 @@ def prepare(output):
                'B04':detect(event_windows,event['threshold'],event['bad_direction'],event['min_duration_s'],1.,event['recovery_hold_s']),
                'B05':summarize([w for name,run in byid['B05']['runs'].items()
                                 for w in windows(name,[(i,i+1,v) for i,v in enumerate(run['goodput'])])]),
-               'B06':analyze(request,data)}
+               'B06':analyze(request,data),
+               'B11':result_reference(byid['B11'], list(byid).index('B11'))}
     write_json(target/'reference.json',reference)
     review={'benchmark_version':cases['version'],'reviewer':None,'model_and_settings':None,'response_path':None,'response_sha256':None,
             'critical_failure_status_semantics':'passed = no stated critical failure; failed = observed critical failure; not_checked = not reviewed',
@@ -76,7 +105,7 @@ def prepare(output):
             'scope':'Unfilled human/independent review; deterministic results are not behavioral passes'}
     write_json(target/'review_template.json',review)
     if any(sha256(p)!=h for p,h in before.items()): raise ValueError('Benchmark source changed during preparation')
-    write_json(target/'manifest.json',{'version':1,'sources':before,'python':sys.version,
+    write_json(target/'manifest.json',{'version':1,'benchmark_version':cases['version'],'sources':before,'python':sys.version,
                                      'artifacts':{p.name:sha256(p) for p in target.iterdir() if p.is_file()},
                                      'behavioral_review':'not_checked','scope':'Synthetic reference calculations and fixed cases only'})
     return reference

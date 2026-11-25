@@ -32,6 +32,8 @@ Cache by data, transformation, variable-set, method-version and configuration ha
 
 Validate with known-direction, latent-confounder, nonlinear, feedback, no-edge, missingness and regime-change simulations, then held-out real runs. Include checks for schema permutations, masked samples, disjoint segments, forced-prior handling and timeout behavior. Preserve rejected/unstable results.
 
+When a run actually used this backend, present stable or unstable edges as conditional discovery results under the named assumptions. Make required priors, ambiguities, empty results and limits visible when they matter for the conclusion. Keep the raw graph marks, matrices and configuration with the linked run records. An estimated intervention effect needs its own supported identification and estimation step.
+
 ## License and sources
 
 Tigramite uses GPLv3 terms. Evaluate the actual distribution/integration model before shipping a combined commercial product; a subprocess or MCP boundary is not automatically a license exemption. Keep third-party notices and method citations.

@@ -6,6 +6,7 @@
 - Request and normalized data contracts
 - Implemented backends
 - Validation, failures and multiplicity
+- Report executed results
 - Extension and sources
 
 ## Method selection and scope
@@ -101,6 +102,18 @@ Record every requested analysis as `planned`, `executed`, `partial`, `unsupporte
 Declare the family of tests before inspecting p-values. `multiplicity` requires `method` (`holm` or `none`), a rationale and named disjoint `families` of analysis IDs. Every computed p-value must belong to a family. Holm retains the full declared family size, treating unexecuted members conservatively as p=1 internally while exposing their p-values as null and status as `not_tested`. No unexecuted test is called passed. `none` needs an explicit scientific justification; a single selected discovery among many unrecorded scans is not a single-test family.
 
 Choose validation appropriate to the design: independent replication, held-out units, influence, heterogeneity, diagnostic plots, negative controls, timing/window sensitivity, falsification or randomized contrasts. Do not insist that every method use the same validation. Preserve the strongest alternative explanation, observations that contradict the favored mechanism and negative/unstable results. `execution_summary` does not state whether the scientific question or delivery requirements were satisfied.
+
+## Report executed results
+
+In the applicable result section, show the comparison actually run and describe what it establishes for the stated population, units and endpoint. Report failures or non-discriminating checks when they affect the conclusion. A supported descriptive finding can still answer part of an effect question that remains unidentified. Select a figure or compact table when it makes the result easier to judge.
+
+| Executed analysis | Main result to show |
+|---|---|
+| Adjusted association | Coefficient magnitudes and units by recording, disagreement and the meaningful limitations of the adjustment. |
+| Lagged prediction | Changes in held-out MSE relative to the baseline by recording. Present temporal and independent-unit holdouts separately and keep worse, failed or ineligible cases visible. Include the nominal lag and its limited physical interpretation. |
+| Paired contrast | Paired values or differences, independent pair count and direction of comparison. For an identified treatment effect, state the actual design, effect and uncertainty supplied by the analysis. Explain what remains unidentifiable or imprecise when those conditions are unmet. |
+
+`tools/plot_results.py --causal` draws supported outputs from an existing result artifact. Its figure inventory links to the plotted entries. Use those links to check what entered the figure and write the adjacent interpretation. Preserve attempted settings, excluded rows and complete execution history with the linked results. Describe planned measurements as follow-up actions.
 
 ## Extension and sources
 

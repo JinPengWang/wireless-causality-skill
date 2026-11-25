@@ -27,6 +27,12 @@ def anchor(kind, identity):
     return kind+'-'+str(identity).encode('utf-8').hex()
 
 
+def reader_attribute(kind, identity):
+    if kind not in {'item', 'claim', 'figure', 'table', 'reading', 'section', 'section-field', 'evidence', 'claim-value'}:
+        raise ValueError('Unknown reader coverage marker')
+    return ' data-reader-'+kind+'="'+html.escape(str(identity), quote=True)+'"'
+
+
 def image_data(path):
     path = Path(path)
     payload = path.read_bytes()
@@ -63,7 +69,7 @@ class Writer:
         self.sources = []
 
     def display_text(self, value):
-        """Resolve reserved v2 references before escaping prose for the chosen format."""
+        """Resolve reserved visual references before escaping reader prose."""
         text = str(value)
         if self.visual_references is None or '{{' not in text:
             return text
@@ -96,10 +102,12 @@ class Writer:
                 self.parts.append('<a id="'+identity+'"></a>\n')
             self.parts.append('#'*level+' '+md(text)+'\n')
 
-    def paragraph(self, text, css=None):
+    def paragraph(self, text, css=None, *, reader=None):
         for part in re.split(r'\n\s*\n', self.display_text(text).strip()):
             if self.html:
                 attr = ' class="'+css+'"' if css else ''
+                if reader:
+                    attr += reader_attribute(*reader)
                 self.parts.append('<p'+attr+'>'+html.escape(part).replace('\n', '<br>')+'</p>')
             else:
                 self.parts.append(md(part)+'\n')
@@ -118,9 +126,10 @@ class Writer:
         else:
             self.parts.append(md(label)+': '+' · '.join('['+md(text)+']('+url+')' for text, url in pairs)+'\n')
 
-    def container(self, tag, css, begin=True):
+    def container(self, tag, css, begin=True, *, reader=None):
         if self.html:
-            self.parts.append('<'+tag+' class="'+css+'">' if begin else '</'+tag+'>')
+            attr = reader_attribute(*reader) if reader else ''
+            self.parts.append('<'+tag+' class="'+css+'"'+attr+'>' if begin else '</'+tag+'>')
 
     def code(self, text):
         if self.html:
@@ -129,14 +138,15 @@ class Writer:
             fence = '`'*(max([len(s) for s in re.findall(r'`+', text)]+[2])+1)
             self.parts.append(fence+'text\n'+text+'\n'+fence+'\n')
 
-    def figure(self, path, caption, number, label):
+    def figure(self, path, caption, number, label, *, identity=None):
         title = label+' '+str(number)+'. '+self.display_text(caption)
         if self.html:
-            self.parts.append('<figure><img src="'+image_data(path)+'" alt="'+html.escape(title, quote=True)+'"><figcaption>'+html.escape(title)+'</figcaption></figure>')
+            attr = reader_attribute('figure', identity) if identity is not None else ''
+            self.parts.append('<figure'+attr+'><img src="'+image_data(path)+'" alt="'+html.escape(title, quote=True)+'"><figcaption>'+html.escape(title)+'</figcaption></figure>')
         else:
             self.parts.append('!['+md(title)+']('+self.relative(path)+')\n\n'+md(title)+'\n')
 
-    def table(self, headers, rows, caption=None):
+    def table(self, headers, rows, caption=None, *, identity=None):
         headers = [' '.join(self.display_text(h).split()) for h in headers]
         def cell(c):
             if isinstance(c, dict):
@@ -145,7 +155,8 @@ class Writer:
         rows = [[cell(c) for c in r] for r in rows]
         numeric = [bool(rows) and all(r[i].get('number') for r in rows) for i in range(len(headers))]
         if self.html:
-            self.parts.append('<div class="table-wrap'+(' small-table' if len(rows) <= 8 else ' large-table')+'"><table>')
+            attr = reader_attribute('table', identity) if identity is not None else ''
+            self.parts.append('<div class="table-wrap'+(' small-table' if len(rows) <= 8 else ' large-table')+'"><table'+attr+'>')
             if caption:
                 self.parts.append('<caption>'+html.escape(self.display_text(caption))+'</caption>')
             self.parts.append('<thead><tr>'+''.join('<th scope="col"'+(' class="number"' if numeric[i] else '')+'>'+html.escape(h)+'</th>' for i, h in enumerate(headers))+'</tr></thead><tbody>')
@@ -153,7 +164,10 @@ class Writer:
                 self.parts.append('<tr>')
                 for c in row:
                     ref = (' <a class="claim-ref" href="#'+anchor('claim', c['claim_id'])+'">['+html.escape(c['claim_id'])+']</a>') if c.get('claim_id') else ''
-                    self.parts.append('<td'+(' class="number"' if c.get('number') else '')+(' title="'+html.escape(c['raw'], quote=True)+'"' if 'raw' in c else '')+'>'+html.escape(c['text']).replace('\n', '<br>')+ref+'</td>')
+                    value = html.escape(c['text']).replace('\n', '<br>')
+                    if identity is not None and c.get('claim_id'):
+                        value = '<span data-reader-cell="'+html.escape(c['claim_id'], quote=True)+'">'+value+'</span>'
+                    self.parts.append('<td'+(' class="number"' if c.get('number') else '')+(' title="'+html.escape(c['raw'], quote=True)+'"' if 'raw' in c else '')+'>'+value+ref+'</td>')
                 self.parts.append('</tr>')
             self.parts.append('</tbody></table></div>')
         else:
@@ -163,6 +177,18 @@ class Writer:
             for row in rows:
                 self.parts.append('| '+' | '.join(md(c['text']).replace('\n', '<br>')+(' ['+md(c['claim_id'])+'](#'+anchor('claim', c['claim_id'])+')' if c.get('claim_id') else '') for c in row)+' |')
             self.parts.append('')
+
+    def presentation_table(self, table, label, readings, tracked):
+        identity = table['logical_id']
+        caption = label['table']+' '+str(table['number'])+'. '+table['title']
+        if table['continued']:
+            caption += ' ('+label['continued']+')'
+        headers = [column['label']+(' ('+column['unit']+')' if column.get('unit') else '') for column in table['columns']]
+        self.table(headers, table['rows'], caption, identity=identity if tracked else None)
+        self.paragraph(table['note'], 'meta')
+        if tracked and table['last_part']:
+            key = 'table:'+identity
+            self.paragraph(readings[key], 'visual-reading', reader=('reading', key))
 
     def finish(self):
         content = '\n'.join(self.parts)+'\n'

@@ -31,4 +31,6 @@ Never compress missing time. Preserve discontinuities and measurement masks. Do 
 
 Check plausible field ranges before numerical integration. An exported length much larger than any plausible row object can indicate decoding, encryption, endian or field-selection issues. Preserve the raw value and classify the field as unresolved. Do not derive airtime from an ambiguous `Duration` column: an 802.11 Duration/ID value can be a reservation value, not measured frame airtime.
 
+In figures and readings, label the actual metric, unit and measured endpoint. Distinguish valid zero, missing observation, low support and censored follow-up in the figure or an adjacent note. State the weighting beside comparisons that depend on it. For example, the window ECDF weights valid duration within each recording and recordings equally, while a run-level attempt fraction pools eligible counts. Show the window width and alignment limit near an onset or recovery claim.
+
 Sources: [1] https://software.es.net/iperf/invoking.html ; [2] https://inet.omnetpp.org/docs/showcases/wireless/throughput/doc/index.html

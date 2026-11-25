@@ -68,17 +68,22 @@ EXTRA_ZH = {
 EN.update(EXTRA_EN)
 ZH.update(EXTRA_ZH)
 
+RESULT_EN = {'results': 'Results', 'evidence_index': 'Evidence index', 'source': 'Source'}
+RESULT_ZH = {'results': '分析结果', 'evidence_index': '证据索引', 'source': '来源'}
+
 
 def labels(report, presentation=None):
     language = report.get('language', 'en')
+    result_edition = isinstance(presentation, dict) and presentation.get('schema_version') == 3
     if presentation is not None and 'labels' in presentation:
-        if presentation.get('language') != language or not isinstance(presentation['labels'], dict) or not set(EN) <= presentation['labels'].keys():
+        required = EN.keys() | (RESULT_EN.keys() if result_edition else set())
+        if presentation.get('language') != language or not isinstance(presentation['labels'], dict) or not required <= presentation['labels'].keys():
             raise ValueError('Presentation must match ledger language and provide every label; see report_labels.EN')
         result = presentation['labels']
     elif language in {'en', 'en-US', 'English'}:
-        result = EN
+        result = {**EN, **RESULT_EN} if result_edition else EN
     elif language in {'zh', 'zh-CN', 'Chinese', '中文'}:
-        result = ZH
+        result = {**ZH, **RESULT_ZH} if result_edition else ZH
     else:
         raise ValueError('Supply a presentation label mapping for this language, or export the JSON model')
     if any(not isinstance(v, str) or not v.strip() for v in result.values()):

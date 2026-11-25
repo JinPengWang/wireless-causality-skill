@@ -20,6 +20,8 @@ Use counterfactual or individual-event attribution only under an independently s
 
 Preserve failed hypotheses and sensitivity results. Select/tune on discovery runs and assess on held-out independent runs when available. For small samples, report descriptive contrasts and uncertainty limitations rather than creating false precision. A failed falsification attempt is not proof that identifying assumptions hold.
 
+When reporting a mechanism, say what the strongest executed check actually established and whether it shifted the decision. Put the counterexample or null result beside the conclusion when it changes the interpretation. Give confirmed effects the population, endpoint, time horizon and uncertainty supported by their design. See [how to report executed causal results](causal-investigation.md#report-executed-results).
+
 Use the executable contracts in [causal-investigation.md](causal-investigation.md), the path-wide competition framework in [end-to-end-investigation.md](end-to-end-investigation.md), and the atomic numerical claims/ledger rules in [evidence-claims.md](evidence-claims.md). The v3 evidence model separates execution, data capability, question answering and delivery quality; it supports text, tables, structured artifacts and optional figures. V2 remains readable without automatically receiving v3 verification.
 
 Numerical agreement establishes only the stated computation under the declared unit contract. File hashes establish integrity; locators establish where evidence is found. None certify semantic support, completeness of claim mapping, causal assumptions or truth. Preserve a separate manual review of those questions.

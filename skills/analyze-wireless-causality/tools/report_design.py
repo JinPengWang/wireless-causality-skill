@@ -72,16 +72,107 @@ def number_text(value, digits=4):
     return format(value, '.'+str(digits)+'g') if value else '0'
 
 
+def select_results(presentation, items, tables, numeric):
+    """Resolve ordered report sections against the complete evidence inventory."""
+    authored = presentation.get('sections')
+    summary = presentation.get('summary', '')
+    if not isinstance(summary, str) or not isinstance(authored, list):
+        raise ValueError('Result presentations require a sections list and optional summary text')
+
+    def selection(values, inventory, name):
+        if (not isinstance(values, list)
+                or any(not isinstance(value, str) or value not in inventory for value in values)
+                or len(values) != len(set(values))):
+            raise ValueError('Select distinct known '+name)
+        return values
+
+    figures = {}
+    for owner, item in items.items():
+        for figure in item['figures']:
+            identity = figure.get('id')
+            if identity is None:
+                continue
+            if not isinstance(identity, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', identity) or identity in figures:
+                raise ValueError('Result figure IDs must be stable and unique')
+            figures[identity] = (owner, figure)
+
+    table_catalog = {}
+    for table in tables:
+        table_catalog.setdefault(table['logical_id'], []).append(table)
+    section_ids, shown = set(), set()
+    sections, selected_tables, selected_claims, references = [], [], {}, {}
+    figure_number = 0
+    for section in authored:
+        required = {'id', 'title', 'item_ids', 'result', 'evidence'}
+        allowed = required | {'limitations', 'next_step', 'figure_ids', 'table_ids', 'claim_ids'}
+        if not isinstance(section, dict) or not required <= section.keys() or section.keys() - allowed:
+            raise ValueError('Result sections need id, title, item_ids, result and evidence')
+        identity = section['id']
+        if not isinstance(identity, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', identity) or identity in section_ids:
+            raise ValueError('Result section IDs must be stable and unique')
+        section_ids.add(identity)
+        for key in ('title', 'result', 'limitations', 'next_step'):
+            if key in section and (not isinstance(section[key], str) or not section[key].strip()):
+                raise ValueError('Result section '+key+' must be nonempty text')
+        owners = selection(section['item_ids'], items, 'section item IDs')
+        if not owners:
+            raise ValueError('Each result section needs at least one ledger item')
+        available_claims = {claim for owner in owners for claim in items[owner].get('claim_ids', [])}
+        claims = dict.fromkeys(selection(section.get('claim_ids', []), available_claims & numeric.keys(), 'section claims'))
+
+        evidence = section['evidence']
+        if not isinstance(evidence, list) or not evidence:
+            raise ValueError('Each result section needs at least one evidence reference')
+        used = set()
+        for ref in evidence:
+            if not isinstance(ref, dict) or set(ref) != {'item_id', 'evidence_index'}:
+                raise ValueError('A section evidence reference needs item_id and evidence_index')
+            owner, index = ref['item_id'], ref['evidence_index']
+            if (owner not in owners or type(index) is not int or not 0 <= index < len(items[owner]['evidence'])
+                    or (owner, index) in used):
+                raise ValueError('Section evidence must reference a distinct entry on a selected item')
+            used.add((owner, index))
+
+        section_figures, section_tables = [], []
+        for figure_id in selection(section.get('figure_ids', []), figures, 'section figures'):
+            owner, figure = figures[figure_id]
+            key = 'figure:'+figure_id
+            if owner not in owners or key in shown:
+                raise ValueError('Each displayed figure must belong to its section and appear once')
+            shown.add(key)
+            figure_number += 1
+            references[key] = figure_number
+            section_figures.append({**figure, 'number': figure_number})
+        for table_id in selection(section.get('table_ids', []), table_catalog, 'section tables'):
+            key = 'table:'+table_id
+            parts = table_catalog[table_id]
+            if parts[0]['owner'] not in owners or key in shown:
+                raise ValueError('Each displayed table must belong to its section and appear once')
+            shown.add(key)
+            references[key] = len(selected_tables)+1
+            for part in parts:
+                part = {**part, 'number': len(selected_tables)+1}
+                selected_tables.append(part)
+                section_tables.append(part)
+                claims.update(dict.fromkeys(cell['claim_id'] for row in part['rows'] for cell in row if 'claim_id' in cell))
+        selected_claims.update(claims)
+        sections.append({**section, 'figures': section_figures, 'tables': section_tables, 'claim_ids': list(claims)})
+    return {'summary': summary, 'result_sections': sections, 'claim_ids': list(selected_claims),
+            'tables': selected_tables, 'reference_numbers': references}
+
+
 def presentation_options(report, presentation, checks, theme):
     p = {} if presentation is None else presentation
     if not isinstance(p, dict):
         raise ValueError('Presentation must be an object')
     version = p.get('schema_version', 1)
-    if type(version) is not int or version not in (1, 2):
-        raise ValueError('Presentation schema_version must be 1 or 2')
+    if type(version) is not int or version not in (1, 2, 3):
+        raise ValueError('Presentation schema_version must be 1, 2 or 3')
     allowed = {'schema_version', 'language', 'labels', 'summary_ids', 'item_titles', 'tables'}
     if version == 2:
         allowed.add('readings')
+    elif version == 3:
+        allowed = {'schema_version', 'language', 'labels', 'summary', 'sections', 'tables', 'readings'}
     if set(p) - allowed:
         raise ValueError('Unknown presentation fields')
     if 'language' in p and p['language'] != report.get('language', 'en'):
@@ -155,7 +246,10 @@ def presentation_options(report, presentation, checks, theme):
         part['number'] = number
         reference_numbers.setdefault('table:'+part['logical_id'], number)
     readings = p.get('readings', {})
-    if version == 2:
+    if version == 3:
+        result = select_results(p, items, tables, numeric)
+        reference_numbers = result['reference_numbers']
+    elif version == 2:
         figures = (figure for item in items.values() for figure in item['figures'])
         for number, figure in enumerate(figures, start=1):
             identity = figure.get('id')
@@ -165,6 +259,7 @@ def presentation_options(report, presentation, checks, theme):
             if key in reference_numbers:
                 raise ValueError('Duplicate figure id: '+identity)
             reference_numbers[key] = number
+    if version >= 2:
         if not isinstance(readings, dict):
             raise ValueError('readings must map figure:<id> and table:<id> to prose')
         if readings.keys() != reference_numbers.keys():
@@ -174,5 +269,7 @@ def presentation_options(report, presentation, checks, theme):
         for key, reading in readings.items():
             if not isinstance(reading, str) or not reading.strip():
                 raise ValueError('A nonempty plain-text reading is required for '+key)
+    if version == 3:
+        return {**result, 'readings': readings}
     return {'summary_ids': summary, 'item_titles': titles, 'tables': tables, 'sections': sections,
             'readings': readings, 'reference_numbers': reference_numbers if version == 2 else None}

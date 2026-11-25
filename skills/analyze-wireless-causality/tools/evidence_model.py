@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 from common import sha256
 from verify_claims import verify as verify_numeric_claims, select
+from review_records import validate_review_records
 
 STATUSES = {'candidate', 'supported_candidate', 'validated_mechanism', 'unresolved', 'refuted'}
 
@@ -225,6 +226,7 @@ def validate_v3(report, base, cache):
         text_field(review.get('reviewer'), 'claim mapping reviewer')
         if review['unmapped_statements']:
             raise ValueError('Unmapped statements cannot be marked passed')
+    validate_review_records(report)
     checks = numerical_checks(report, base)
     if any(c['status'] in {'failed', 'mismatch'} for c in checks['claims']) or any(a['integrity'] == 'failed' for a in checks['artifacts'].values()):
         raise ValueError('Numerical evidence check failed; run verify_claims.py for individual results')

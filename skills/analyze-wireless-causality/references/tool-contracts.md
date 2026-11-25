@@ -15,6 +15,7 @@ Set cwd to `run_root`; invoke reusable scripts by absolute path with `python -B 
 | Event/causal request `data.path` | Request file's parent |
 | Event/causal normalized-data `sources[].path` | Normalized data file's parent |
 | Numeric claim bundle `artifacts.*.path` | Request file's parent; the ledger's parent for an embedded bundle |
+| Reader-edition request hashed artifact descriptors | Request file's parent; source-manifest links stay relative to their HTML |
 | Ledger evidence, figures and provenance `path` | Ledger's parent |
 
 Do not rewrite historical requests to a different path base. Regression fixtures use unique system temporary directories (`tempfile`; configurable through the interpreter's temporary-directory environment) and retain their cleanup bounds, so tests need not write into the installed source. `-B` prevents source bytecode writes; this convention does not set OS permissions or make historical run scripts portable.
@@ -30,16 +31,19 @@ Do not rewrite historical requests to a different path base. Regression fixtures
 | compare_runs.py | normalized window JSON; optional reference | duration-weighted or pooled-count per-run summaries and equal-pair contrasts |
 | detect_events.py | one selected series and threshold policy | excursions, integrated deficit and onset/recovery censoring |
 | plot_windows.py | normalized windows, mode, optional shared theme/language labels | direction/condition/metric-separated ECDF or separate-run traces; dense-series panels retain every eligible entity |
+| plot_results.py | an existing comparison or causal result, optional shared theme and English or Chinese labels | PNG plots of supported results and a `figures.json` inventory with status and source locations |
 | wifi_frames.py | normalized JSON request | compressed BA decoding, observed retry chains or rate proxy |
 | causal_analysis.py | explicit variables, units, controls, design and normalized records | per-recording association/prediction or independent paired contrast; attempts, diagnostics, influence and test-family results |
 | event_analysis.py | normalized interval means plus mapped anchors/signals | cross-layer event summaries, timing bounds and censoring; no automatic clock fitting |
-| verify_claims.py | hashed artifacts, exact value locators, unit contracts and expressions | atomic numerical checks with explicit arithmetic/meaning boundaries |
+| verify_claims.py | hashed artifacts, exact value locators, unit contracts and expressions; optional verification basis | atomic numerical checks, observed expression-operation coverage and separately declared source depth; no upstream semantic certification |
 | evidence_model.py | v2/v3 ledger and artifacts | presentation-independent integrity, claim and completion checks |
+| review_records.py (library) | ledger, optional actual presentation | optional record-reference/state checks and advisory reuse cues; substantive support remains a reviewer judgment |
 | snapshot_report.py | validated ledger, fresh package directory, optional exact historical renderer source root | immutable ledger/artifact/source package and path/hash mapping; instructions saved as skill_instructions.md in new packages; no recalculation or refresh of historical claims |
 | reexport_report.py / packaged reexport.py | trusted frozen package, current selected Python, fresh external output directory | hash-checked re-export from relative packaged resources; retains previous reports and audit sidecars |
 | diagnostic_benchmark.py | fresh external output directory | fixed blinded case inputs, deterministic reference calculations, hashes and an unfilled independent-review template |
-| write_report.py | validated ledger, optional presentation/table configuration and shared theme | JSON model or localized Markdown/offline HTML with summary, body and audit appendix; no fixed figure count |
+| write_report.py | validated ledger, optional presentation/table configuration and shared theme | JSON model or localized Markdown/offline HTML. Presentation v3 selects result sections with a linked full audit. |
 | check_report_layout.py | generated HTML, fresh check output, optional existing browser/previews/PDF | static/DOM layout checks and optional PDF export; actual visual review remains separately recorded |
+| check_reader_edition.py | hashed new-reader request, v2 or v3 presentation, HTML and audit, optional frozen standard companion | edition binding, declared content coverage checks, review cues and explicit portability scope. Review layout and scientific support separately. |
 | test_tools.py / test_contracts.py / test_investigation.py / test_report_design.py | no private inputs | synthetic numerical, design-boundary, evidence, presentation and integrity checks |
 
 Adapters for arbitrary free-text exports, cumulative counters, clock fitting, exact aggregate reconstruction, automatic BA matching, event-aligned overlays, causal designs beyond the declared paired backend and Tigramite execution are **not** silently supplied by these primitives. Implement the smallest missing adapter when required, or return an explicit unavailable capability. Do not imply the library is a fully automatic root-cause classifier.
@@ -105,7 +109,9 @@ See [causal-investigation.md](causal-investigation.md) for the normalized record
 
 See [evidence-claims.md](evidence-claims.md) for atomic numeric claims, table/JSON locators, expression/unit rules, v3 assessment/provenance fields, legacy v2 support and separate report exporters. Evidence hashes, calculation checks and semantic/causal review have distinct meanings. Images are optional; if included they still require integrity and readability checks. New work uses ledger schema_version=3. Existing v2 reports remain readable with numerical verification explicitly not performed.
 
-See [report-design.md](report-design.md) for presentation v2 visual IDs, per-visual readings, cross-references, v1 compatibility, shared themes, source protection, table formatting and layout review. Browser rendering is optional and uses an existing Chromium executable plus optional websocket-client. Preserve analysis and evidence across presentation changes.
+See [report-design.md](report-design.md) for presentation v3 result sections, evidence links, visual IDs, per-visual readings, compatibility, shared themes, table formatting and layout review. Preserve analysis and evidence across presentation changes. Browser rendering is optional and uses an existing Chromium executable plus optional websocket-client.
+
+Run one `plot_results.py` invocation per existing result file. Use `--comparison` for output from `compare_runs.py` or `--causal` for output from `causal_analysis.py` and supply a fresh `--output-dir`. The optional `--language` supports `en` and `zh-CN` and `--theme` accepts shared theme overrides. Inspect the `figures.json` status and source pointers before placing an output figure into the ledger. This tool visualizes recorded results and does not perform inference.
 
 Run all regression cases from `run_root` with `python -B -m unittest discover -s "<skill_root>/tools" -p "test_*.py"`. A platform-denied hardlink integration test is reported as skipped, not passed. Keep runtime artifacts out of commits and do not claim a test ran merely because a planned check appears in a template.
 

@@ -93,6 +93,11 @@
         "expression": "value",
         "value": null,
         "unit": "REPLACE_UNIT",
+        "verification_basis": {
+          "level": "REPLACE_VERIFICATION_LEVEL",
+          "reason": "REPLACE_SOURCE_OR_DERIVATION_BASIS_AND_REVIEW_LIMITS",
+          "key_claim": false
+        },
         "tolerance": {
           "absolute": null,
           "relative": null
@@ -129,7 +134,8 @@
     "status": "not_checked",
     "reviewer": null,
     "note": "REPLACE_SEMANTIC_AND_COMPLETENESS_REVIEW",
-    "unmapped_statements": []
+    "unmapped_statements": [],
+    "records": []
   },
   "provenance": {
     "skill_revision": "REPLACE_COMMIT_OR_WORKING_TREE_HASH",
