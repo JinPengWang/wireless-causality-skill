@@ -4,7 +4,7 @@ import importlib.metadata
 import platform
 import sys
 from pathlib import Path
-from common import read_json, parse_json, sha256, ensure_output_safe, write_json
+from common import parse_json, sha256, ensure_output_safe, source_paths, write_json
 
 
 def artifact(base, spec):
@@ -39,7 +39,7 @@ def provenance(request_path, paths, tool_files, argv=None):
     }
 
 
-def run_analysis_cli(analyze, tool_file, description):
+def run_analysis_cli(analyze, tool_file, description, dependencies=()):
     import argparse
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--request', required=True)
@@ -50,13 +50,15 @@ def run_analysis_cli(analyze, tool_file, description):
     data_path = artifact(request_path.parent, request['data'])
     data, data_digest = snapshot_json(data_path, request['data']['sha256'])
     sources = [artifact(data_path.parent, spec) for spec in data.get('sources', [])]
-    protected = [request_path, data_path] + sources
+    protected = [request_path, data_path] + sources + [
+        data_path.parent / path for path in source_paths(data)
+    ]
     ensure_output_safe(args.output, protected, '.json')
     before = {str(request_path): request_digest, str(data_path): data_digest}
     before.update({str(path): spec['sha256'] for path, spec in zip(sources, data.get('sources', []))})
     result = analyze(request, data)
     result['provenance'] = provenance(request_path, [data_path] + sources,
-        [tool_file, Path(__file__), Path(__file__).with_name('common.py')])
+        [tool_file, Path(__file__), Path(__file__).with_name('common.py'), *dependencies])
     result['inputs_unchanged'] = all(sha256(p) == h for p, h in before.items())
     if not result['inputs_unchanged']:
         raise ValueError('Input changed during analysis; do not publish stale results')

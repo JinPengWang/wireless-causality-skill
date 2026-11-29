@@ -1,4 +1,5 @@
-"""Shared, configurable report figure typography and entity styles."""
+"""Shared figure styles and fresh-directory publication."""
+import shutil
 import textwrap
 from matplotlib import rc_context, font_manager
 
@@ -39,3 +40,22 @@ def labels(language='en', custom=None):
     if language in {'zh', 'zh-CN', 'Chinese', '中文'}:
         return zh
     raise ValueError('Provide plot labels for the requested language')
+
+
+def publish_figures(staging, root):
+    """Exclusively create a fresh directory and publish its manifest last."""
+    root.mkdir(parents=True)
+    created = []
+    try:
+        sources = sorted(staging.iterdir(), key=lambda path: (path.name == 'figures.json', path.name))
+        for source in sources:
+            destination = root / source.name
+            with source.open('rb') as reader, destination.open('xb') as writer:
+                created.append(destination)
+                shutil.copyfileobj(reader, writer)
+    except BaseException:
+        for destination in reversed(created):
+            destination.unlink(missing_ok=True)
+        if not any(root.iterdir()):
+            root.rmdir()
+        raise

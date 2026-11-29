@@ -1,9 +1,9 @@
 """Plot recorded comparison or causal-tool results without fitting new models."""
 
 import argparse
+from collections import Counter
 import hashlib
 import json
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 
 from common import finite_number, sha256, write_json
 from investigation_io import snapshot_json
-from plot_style import context
+from plot_style import context, publish_figures
 from report_design import ASSETS, load_theme
 
 
@@ -22,7 +22,8 @@ LABELS = {
     'en': {'difference': 'Difference: target minus reference', 'pairs': 'Matched pairs',
            'conditions': 'Matched conditions and exclusions', 'equal_pair_mean': 'Equal-pair mean',
            'coverage': 'matched / registered runs', 'reference': 'Reference', 'target': 'Target',
-           'usable_time': 'valid time', 'comparison': 'Comparison results',
+           'usable_time': 'valid time', 'incomplete_time': 'Matched cells with incomplete observation time',
+           'comparison': 'Comparison results',
            'association': 'Conditional association by recording', 'coefficient': 'Exposure coefficient',
            'temporal_holdout': 'Temporal holdout by recording',
            'independent_unit_holdout': 'Independent-unit holdout by recording',
@@ -39,7 +40,8 @@ LABELS = {
     'zh-CN': {'difference': '差值：目标减参考', 'pairs': '匹配配对', 'conditions': '匹配条件与排除记录',
               'equal_pair_mean': '配对等权均值', 'coverage': '匹配录制数／登记录制数',
               'reference': '参考侧', 'target': '目标侧', 'downlink': '下行', 'uplink': '上行',
-              'usable_time': '有效时长比例', 'comparison': '比较结果', 'association': '逐录制条件关联',
+              'usable_time': '有效时长比例', 'incomplete_time': '观测时长不完整的匹配单元',
+              'comparison': '比较结果', 'association': '逐录制条件关联',
               'coefficient': '暴露变量系数', 'temporal_holdout': '逐录制时间留出',
               'independent_unit_holdout': '独立单位留出中的逐录制结果',
               'prediction_delta': '基线减扩展模型 MSE，正值表示改善', 'paired_difference': '差值：暴露组减对照组',
@@ -102,10 +104,19 @@ def comparison_sections(payload, labels):
         direction_label = labels.get(direction, direction)
         context_title = f"{labels['target']} {target} | {labels['reference']} {reference} | {direction_label} | {metric}"
         support = {key: result[key] for key in ['n_pairs', 'common_conditions', 'reference_cohort', 'target_cohort']}
+        incomplete_by_pair = Counter(row['pair_id'] for row in result['condition_contrasts']
+                                     if row['incomplete_observation'])
+        support['incomplete_time_cells'] = sum(incomplete_by_pair.values())
+
+        def time_support(incomplete, total):
+            return ({'incomplete_observation': True, 'note': f"{labels['incomplete_time']}: {incomplete}/{total}"}
+                    if incomplete else {})
+
         pair_rows = []
         if result['mean_target_minus_reference'] is not None:
             mean = mark(labels['equal_pair_mean'], status, pointer, result, 'mean_target_minus_reference',
-                        n=result['n_pairs'], n_label=labels['pairs'], summary=True)
+                        n=result['n_pairs'], n_label=labels['pairs'], summary=True,
+                        **time_support(support['incomplete_time_cells'], result['common_conditions']))
             if result['ci95'] is not None:
                 low, high = [finite_number(value, 'CI bound') for value in result['ci95']]
                 if low > high:
@@ -116,7 +127,8 @@ def comparison_sections(payload, labels):
             pair_rows.append(mark(labels['pairs'], status, pointer))
         for i, row in enumerate(result['pair_contrasts']):
             pair_rows.append(mark(row['pair_id'], 'executed', f'{pointer}/pair_contrasts/{i}', row,
-                                  'target_minus_reference', n=row['n_conditions'], n_label=labels['conditions_n']))
+                                  'target_minus_reference', n=row['n_conditions'], n_label=labels['conditions_n'],
+                                  **time_support(incomplete_by_pair[row['pair_id']], row['n_conditions'])))
         conditions = []
         for i, row in enumerate(result['condition_contrasts']):
             coverage = {key: row[key] for key in ['reference_valid_time_fraction', 'target_valid_time_fraction']}
@@ -312,25 +324,6 @@ def draw(page, title, details, path, theme, labels, status_text):
         plt.close(fig)
 
 
-def publish(staging, root):
-    """Write only exclusively created files, with the complete manifest last."""
-    root.mkdir(parents=True)
-    created = []
-    try:
-        sources = sorted(staging.glob('*.png')) + [staging/'figures.json']
-        for source in sources:
-            destination = root/source.name
-            with source.open('rb') as reader, destination.open('xb') as writer:
-                created.append(destination)
-                shutil.copyfileobj(reader, writer)
-    except BaseException:
-        for destination in reversed(created):
-            destination.unlink(missing_ok=True)
-        if not any(root.iterdir()):
-            root.rmdir()
-        raise
-
-
 def plot_results(source, output_dir, kind, language='en', theme_path=None):
     if language not in LABELS:
         raise ValueError('Supported plot languages are en and zh-CN')
@@ -394,7 +387,7 @@ def plot_results(source, output_dir, kind, language='en', theme_path=None):
         write_json(staging/'figures.json', artifacts, protected)
         if any(sha256(path) != digest for path, digest in protected.items()):
             raise ValueError('Plot input changed during rendering; no figures were published')
-        publish(staging, root)
+        publish_figures(staging, root)
     return artifacts
 
 

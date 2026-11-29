@@ -3,6 +3,7 @@ import copy
 import unittest
 
 from event_analysis import analyze
+from detect_events import detect
 
 
 def fixture(intervals, *, offset=0., post_start=0., hold=1.):
@@ -37,6 +38,53 @@ def result(intervals, **kwargs):
 
 
 class EventFollowupTests(unittest.TestCase):
+    def test_decimal_grid_endpoints_preserve_phase_comparison(self):
+        for origin in (0., 60., 1e9):
+            with self.subTest(origin=origin):
+                request, data = fixture([], offset=origin+.3)
+                request.update(pre_interval_s=[-.2, 0.], post_interval_s=[0., .2])
+                template = data['windows'][0]
+                data['windows'] = [{**template, 'start_s': origin+i*.1, 'end_s': origin+(i+1)*.1, 'value': value}
+                                   for i, value in enumerate([0., 1., 10., 4., 4.])]
+                entry = analyze(request, data)['event_signal_results'][0]
+                self.assertAlmostEqual(entry['pre']['value'], 5.5, places=5)
+                self.assertEqual(entry['pre']['window_indices'], [1, 2])
+                self.assertEqual(entry['pre']['excluded_boundary_windows'], [])
+                self.assertAlmostEqual(entry['delta'], -1.5, places=5)
+                self.assertEqual(entry['contrast_status'], 'complete')
+
+    def test_unobserved_mapped_signal_does_not_supply_a_contrast(self):
+        request, data = fixture([(0., 4., None, 0.)])
+        data['windows'][0].update(value=None, coverage=0.)
+        result = analyze(request, data)
+        entry = result['event_signal_results'][0]
+        self.assertEqual(entry['status'], 'unsupported')
+        self.assertEqual(entry['contrast_status'], 'not_assessable')
+        self.assertIsNone(entry['delta'])
+        self.assertEqual(result['n_declared_independent_units'], 1)
+        self.assertEqual(result['n_units_with_contrast'], 0)
+        self.assertEqual(result['n_units_with_threshold_followup'], 0)
+
+    def test_small_real_gap_does_not_establish_continuity(self):
+        from profile_excursions import analyze as profile_excursions
+
+        request, data = fixture([])
+        request.update(pre_interval_s=[-2e-10, 0.], post_interval_s=[0., 6e-10])
+        request['signals'][0]['hold_s'] = 4e-10
+        template = data['windows'][0]
+        data['windows'] = [{**template, 'start_s': start, 'end_s': end, 'value': value}
+                           for start, end, value in [(-2e-10, 0., 10.), (0., 2e-10, 1.), (3e-10, 6e-10, 1.)]]
+        entry = analyze(request, data)['event_signal_results'][0]
+        self.assertEqual(entry['response']['gaps'], [[2e-10, 3e-10]])
+        self.assertIsNone(entry['response']['onset_window'])
+        self.assertEqual(entry['contrast_status'], 'partial')
+        self.assertEqual(detect(data['windows'], 5., 'below', 4e-10, 1., 2e-10), [])
+        profile_request = {'schema_version': 1, 'metric': 'signal', 'direction': 'outbound',
+                           'threshold': 0., 'bad_direction': 'below', 'threshold_basis': 'Synthetic limit',
+                           'min_duration_s': 4e-10, 'recovery_hold_s': 2e-10}
+        summary, = profile_excursions(profile_request, data)['recordings']
+        self.assertEqual(summary['status'], 'no_crossing_in_partial_support')
+
     def assert_followup(self, response, status, observed, *, last_end, offset=0.):
         followup = response.get('followup')
         self.assertIsNotNone(followup, 'Threshold response must disclose follow-up completeness')
@@ -107,6 +155,31 @@ class EventFollowupTests(unittest.TestCase):
         self.assert_followup(response, 'partial', 2., last_end=2.)
         self.assertEqual(response['gaps'], [[2., 4.]])
         self.assertTrue(response['right_censored'])
+
+    def test_same_anchor_preserves_pre_and_separate_followup_support(self):
+        request, data = fixture([(0., 2., 10.)])
+        request['events'][0]['recordings']['receiver'] = 'recording-A'
+        request['signals'].append({**request['signals'][0], 'id': 'receiver',
+                                   'layer': 'application', 'metric': 'receiver_rate'})
+        receiver_windows = [{**row, 'metric': 'receiver_rate'} for row in data['windows']]
+        receiver_windows.append({**receiver_windows[-1], 'start_s': 2., 'end_s': 4., 'value': 1.})
+        data['windows'].extend(receiver_windows)
+
+        radio, receiver = analyze(request, data)['event_signal_results']
+
+        for entry in (radio, receiver):
+            self.assertEqual(entry['pre']['observed_s'], 2.)
+            self.assertEqual(entry['pre']['value'], 10.)
+        self.assertEqual(radio['post']['observed_s'], 2.)
+        self.assertEqual(radio['delta'], 0.)
+        self.assert_followup(radio['response'], 'partial', 2., last_end=2.)
+        self.assertEqual(radio['response']['status'], 'not_observed_in_followup')
+        self.assertTrue(radio['response']['right_censored'])
+        self.assertEqual(receiver['post']['observed_s'], 4.)
+        self.assertEqual(receiver['delta'], -4.5)
+        self.assert_followup(receiver['response'], 'complete', 4., last_end=4.)
+        self.assertEqual(receiver['response']['status'], 'observed_threshold_excursion')
+        self.assertEqual(receiver['response']['lag_bounds_s'], [2., 4.])
 
     def test_abnormal_tail_too_short_for_hold_is_censored(self):
         response = result([(0., 1., 10.), (1., 1.5, 1.)], hold=1.)['response']

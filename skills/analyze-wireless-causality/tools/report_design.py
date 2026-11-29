@@ -172,7 +172,7 @@ def presentation_options(report, presentation, checks, theme):
     if version == 2:
         allowed.add('readings')
     elif version == 3:
-        allowed = {'schema_version', 'language', 'labels', 'summary', 'sections', 'tables', 'readings'}
+        allowed = {'schema_version', 'language', 'labels', 'summary', 'sections', 'tables', 'readings', 'claim_index'}
     if set(p) - allowed:
         raise ValueError('Unknown presentation fields')
     if 'language' in p and p['language'] != report.get('language', 'en'):
@@ -247,6 +247,9 @@ def presentation_options(report, presentation, checks, theme):
         reference_numbers.setdefault('table:'+part['logical_id'], number)
     readings = p.get('readings', {})
     if version == 3:
+        claim_index = p.get('claim_index', 'full')
+        if claim_index not in ('sidecar', 'full'):
+            raise ValueError('Presentation claim_index must be sidecar or full')
         result = select_results(p, items, tables, numeric)
         reference_numbers = result['reference_numbers']
     elif version == 2:
@@ -270,6 +273,6 @@ def presentation_options(report, presentation, checks, theme):
             if not isinstance(reading, str) or not reading.strip():
                 raise ValueError('A nonempty plain-text reading is required for '+key)
     if version == 3:
-        return {**result, 'readings': readings}
+        return {**result, 'readings': readings, 'claim_index': claim_index}
     return {'summary_ids': summary, 'item_titles': titles, 'tables': tables, 'sections': sections,
             'readings': readings, 'reference_numbers': reference_numbers if version == 2 else None}

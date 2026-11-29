@@ -2,6 +2,7 @@
 import math
 import re
 from collections import Counter, defaultdict
+from typing import NamedTuple
 from common import finite_number, known_identity, require_keys
 
 
@@ -169,6 +170,15 @@ def association(request, task, rows):
                             'Residual lag1 correlation is descriptive across retained adjacent observations; inspect gaps.']}
 
 
+class LaggedExample(NamedTuple):
+    target_index: int
+    baseline_features: list
+    expanded_features: list
+    outcome: float
+    target_row: int
+    feature_row: int
+
+
 def unit_holdouts(recordings, examples_by_recording, min_test_rows):
     """Score all declared units using only regular-grid examples from other units for fitting."""
     import numpy as np
@@ -180,12 +190,15 @@ def unit_holdouts(recordings, examples_by_recording, min_test_rows):
     for unit, target in sorted(by_unit.items()):
         training = []
         training_units = []
+        training_recording_ids = []
         for other, members in sorted(by_unit.items()):
             if other != unit:
-                examples = [x for member in members for x in examples_by_recording.get(member['recording_id'], [])]
-                if examples:
+                available = [member['recording_id'] for member in members
+                             if examples_by_recording.get(member['recording_id'])]
+                if available:
                     training_units.append(other)
-                    training.extend(examples)
+                    training_recording_ids.extend(available)
+                    training.extend(x for recording in available for x in examples_by_recording[recording])
         eligible, excluded = [], []
         for member in target:
             recording = member['recording_id']
@@ -203,16 +216,20 @@ def unit_holdouts(recordings, examples_by_recording, min_test_rows):
                 raise Unsupported('No recording in the held-out unit has sufficient usable lagged examples')
             if not training:
                 raise Unsupported('No other known independent unit has usable lagged training examples')
-            baseline, _ = fit([x[1] for x in training], [x[3] for x in training])
-            expanded, _ = fit([x[2] for x in training], [x[3] for x in training])
+            training_outcomes = [x.outcome for x in training]
+            baseline, _ = fit([x.baseline_features for x in training], training_outcomes)
+            expanded, _ = fit([x.expanded_features for x in training], training_outcomes)
+            entry['training_recording_ids'] = training_recording_ids
             for recording, examples in eligible:
-                y = np.asarray([x[3] for x in examples])
+                y = np.asarray([x.outcome for x in examples])
                 errors = []
-                for beta, column in [(baseline, 1), (expanded, 2)]:
-                    features = np.column_stack([np.ones(len(y)), [x[column] for x in examples]])
+                for beta, inputs in [(baseline, [x.baseline_features for x in examples]),
+                                     (expanded, [x.expanded_features for x in examples])]:
+                    features = np.column_stack([np.ones(len(y)), inputs])
                     errors.append(finite_number(np.mean((y - features @ beta) ** 2), 'held-out-unit MSE'))
                 entry['recordings'].append({'recording_id': recording, 'delta_mse': errors[0] - errors[1],
-                                            'test_rows': [x[4] for x in examples]})
+                                            'test_rows': [x.target_row for x in examples],
+                                            'test_feature_rows': [x.feature_row for x in examples]})
             entry['status'] = 'partial' if excluded else 'executed'
         except Unsupported as exc:
             entry.update(status='unsupported', reason=str(exc))
@@ -247,22 +264,27 @@ def prediction(request, task, rows):
                 x, y = past['values'].get(task['exposure']), current['values'].get(task['outcome'])
                 if any(v is None for v in base + [x, y]):
                     continue
-                examples.append((i, base, base + [x], y, current['_row_index']))
+                examples.append(LaggedExample(i, base, base + [x], y, current['_row_index'], past['_row_index']))
             # A recording can be scored by an external model even if its own fit is rank deficient.
             examples_by_recording[recording] = examples
             cutoff = int(len(sample) * fraction)
-            train = [v for v in examples if v[0] < cutoff]
-            test = [v for v in examples if v[0] >= cutoff + gap]
+            train = [v for v in examples if v.target_index < cutoff]
+            test = [v for v in examples if v.target_index >= cutoff + gap]
             if len(test) < min_test:
                 raise Unsupported('Too few held-out rows after the temporal gap')
-            b0, d0 = fit([v[1] for v in train], [v[3] for v in train])
-            b1, d1 = fit([v[2] for v in train], [v[3] for v in train])
-            def mse(beta, which):
-                design = np.column_stack([np.ones(len(test)), np.array([v[which] for v in test])])
-                return finite_number(float(np.mean((np.array([v[3] for v in test]) - design @ beta) ** 2)), 'held-out MSE; rescale through a reviewed unit mapping if necessary')
-            mse0, mse1 = mse(b0, 1), mse(b1, 2)
-            included_indices = {v[4] for v in train + test}
-            result.update(status='executed', train_rows=[v[4] for v in train], test_rows=[v[4] for v in test],
+            training_outcomes = [v.outcome for v in train]
+            b0, d0 = fit([v.baseline_features for v in train], training_outcomes)
+            b1, d1 = fit([v.expanded_features for v in train], training_outcomes)
+            test_outcomes = np.array([v.outcome for v in test])
+            def mse(beta, features):
+                design = np.column_stack([np.ones(len(test)), features])
+                return finite_number(float(np.mean((test_outcomes - design @ beta) ** 2)), 'held-out MSE; rescale through a reviewed unit mapping if necessary')
+            mse0 = mse(b0, [v.baseline_features for v in test])
+            mse1 = mse(b1, [v.expanded_features for v in test])
+            included_indices = {row for v in train + test for row in (v.target_row, v.feature_row)}
+            result.update(status='executed', train_rows=[v.target_row for v in train],
+                          train_feature_rows=[v.feature_row for v in train], test_rows=[v.target_row for v in test],
+                          test_feature_rows=[v.feature_row for v in test],
                           excluded_or_gap_rows=[r['_row_index'] for r in sample if r['_row_index'] not in included_indices],
                           baseline_mse=mse0, expanded_mse=mse1, delta_mse=mse0-mse1,
                           training_diagnostics={'baseline': d0, 'expanded': d1})
@@ -281,6 +303,9 @@ def prediction(request, task, rows):
             raise ValueError('Clock uncertainty cannot be negative')
     return {'claim_type': 'incremental_prediction', 'recordings': results, 'summary': summarize_units(results, 'delta_mse'),
             'held_out_units': heldout, 'nominal_lag_s': step * lag,
+            'lagged_example_rows': {recording: {'target_rows': [v.target_row for v in examples],
+                                                'feature_rows': [v.feature_row for v in examples]}
+                                    for recording, examples in examples_by_recording.items() if examples},
             'timing_interpretation': 'not_resolved' if uncertainty is None or uncertainty >= step * lag else 'clock_bound_declared',
             'validation': {'status': 'executed' if all(r['status']=='executed' for r in results+heldout) else 'partial',
                            'kind': 'forward temporal holdout with gap and leave-one-independent-unit-out',
@@ -291,7 +316,7 @@ def prediction(request, task, rows):
                             'Cross-unit fits weight training rows equally; testing reports every recording without pooling units.']}
 
 
-def unresolved_randomized_design(design):
+def unresolved_randomized_design(design, recordings, excluded_units):
     """Screen declared prerequisites; substantive design review still belongs to the investigator."""
     fields = ('assignment_evidence', 'estimand', 'population', 'time_horizon',
               'carryover_assessment', 'interference_assessment', 'missingness_assessment')
@@ -334,6 +359,15 @@ def unresolved_randomized_design(design):
         unresolved.append('assignment_unit')
     if 'assignment_status' in design and design['assignment_status'] != 'documented':
         unresolved.append('assignment_status')
+    if design.get('assignment_model') != 'independent_fair_pair_swaps':
+        unresolved.append('assignment_model')
+    assigned = design.get('assigned_recording_ids')
+    if (not isinstance(assigned, list) or not assigned or any(not known_identity(r) for r in assigned)
+            or len(set(assigned)) != len(assigned) or set(assigned) != {r['recording_id'] for r in recordings}):
+        unresolved.append('assigned_recording_ids')
+    if (design.get('analysis_set') != 'complete_prespecified' or excluded_units
+            or any(r['status'] != 'executed' or r.get('excluded_rows') for r in recordings)):
+        unresolved.append('analysis_set')
     return unresolved
 
 
@@ -378,7 +412,7 @@ def paired_contrast(request, task, rows):
     p_value = None
     inference = {'status': 'not_identified', 'reason': 'Observed matched contrast does not establish exchangeability.'}
     if kind == 'randomized_paired':
-        unresolved = unresolved_randomized_design(design)
+        unresolved = unresolved_randomized_design(design, recordings, excluded)
         differences = [r['difference'] for r in pairs]
         if unresolved:
             inference = {'status': 'not_identified', 'reason': 'The declared paired randomization design has unresolved prerequisites',

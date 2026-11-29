@@ -25,7 +25,7 @@ def settings_digest(presentation, theme):
 
 
 def reexport(root, output, formats=('html','markdown','json')):
-    root=Path(root).resolve(); target=Path(output)
+    root=Path(root).resolve(); target=Path(output).absolute()
     if target.exists() or target.is_symlink(): raise ValueError('Use a fresh export directory')
     target=target.resolve()
     if target == root or root in target.parents or target in root.parents:

@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from common import sha256, write_json
+from common import read_json, sha256, write_json
 from write_report import render
-from report_design import load_theme, number_text, presentation_options
+from report_design import load_theme, number_text
 from report_writer import anchor, image_data
 from check_report_layout import check, inspect_html
 from plot_windows import plot
@@ -341,6 +341,216 @@ class ReportDesignTests(unittest.TestCase):
         self.assertEqual(result['pdf']['status'], 'unsupported')
         self.assertFalse((self.root/'diagnosis.pdf').exists())
 
+    def test_print_styles_allow_long_tables_to_flow(self):
+        options = presentation()
+        options['tables'][0]['rows'] *= 4
+        html = self.export(options=options).read_text(encoding='utf-8')
+        css, body = html.split('</style>', 1)
+        table = re.search(r'<div class="([^"]+)"><table>\s*<caption>Table 1\. Observed delivery</caption>.*?</table>',
+                          body, re.DOTALL)
+        self.assertIsNotNone(table)
+        self.assertEqual(table.group(1), 'table-wrap')
+        self.assertEqual(table.group(0).count('<tr>'), 13)
+        self.assertNotRegex(css, r'(?:\.table-wrap|\btable)\s*\{[^}]*(?:break-before\s*:\s*page|page-break-before\s*:\s*always)')
+        self.assertRegex(css, r'thead\s*\{[^}]*display:\s*table-header-group')
+        self.assertRegex(css, r'tr\s*\{[^}]*break-inside:\s*avoid')
+
+    def test_print_uses_the_companion_filename_without_a_screen_file_link(self):
+        html = self.export().read_text(encoding='utf-8')
+        screen_style, print_style = html.split('@media print', 1)
+        self.assertRegex(screen_style, r'\.print-companion-label\s*\{\s*display:\s*none')
+        self.assertRegex(print_style, r'\.print-companion-label\s*\{\s*display:\s*inline')
+        self.assertRegex(print_style, r'\.screen-companion-link\s*\{\s*display:\s*none')
+
+    def test_pdf_failure_keeps_completed_browser_checks(self):
+        p = self.export()
+        with patch('check_report_layout.find_browser', return_value='browser'), patch('browser_render.Chromium') as transport:
+            session = transport.return_value.__enter__.return_value
+            session.load.return_value = {'page_overflow': False, 'overflow': [], 'failed_images': [],
+                                         'fonts_ready': True, 'viewport_matches': True}
+            session.pdf.side_effect = RuntimeError('Print failed')
+            result = check(p, self.root/'checks.json', pdf=self.root/'diagnosis.pdf')
+        self.assertEqual(result['browser']['status'], 'passed')
+        self.assertEqual(result['pdf']['status'], 'failed')
+        self.assertIn('Print failed', result['pdf']['reason'])
+        self.assertEqual(result['automatic_status'], 'failed')
+
+    def test_failed_pdf_copy_removes_only_the_pdf_created_for_this_export(self):
+        p = self.export()
+        pdf = self.root/'diagnosis.pdf'
+
+        def fail_after_write(_rendered, destination):
+            destination.write(b'%PDF-')
+            raise OSError('Incomplete copy')
+
+        with patch('check_report_layout.find_browser', return_value='browser'), patch('browser_render.Chromium') as transport:
+            session = transport.return_value.__enter__.return_value
+            session.load.return_value = {'page_overflow': False, 'overflow': [], 'failed_images': [],
+                                         'fonts_ready': True, 'viewport_matches': True}
+            session.pdf.side_effect = lambda target: target.write_bytes(b'%PDF-synthetic')
+            with patch('check_report_layout.shutil.copyfileobj', side_effect=fail_after_write):
+                result = check(p, self.root/'checks.json', pdf=pdf)
+            self.assertEqual(result['pdf']['status'], 'failed')
+            self.assertEqual(result['browser']['status'], 'passed')
+            self.assertFalse(pdf.exists())
+
+            def create_destination_during_print(target):
+                target.write_bytes(b'%PDF-synthetic')
+                pdf.write_bytes(b'%PDF-created-by-another-process')
+
+            session.pdf.side_effect = create_destination_during_print
+            result = check(p, self.root/'second-checks.json', pdf=pdf)
+            self.assertEqual(result['pdf']['status'], 'failed')
+            self.assertEqual(pdf.read_bytes(), b'%PDF-created-by-another-process')
+
+    def test_preview_collision_preserves_a_file_created_after_preflight(self):
+        p = self.export()
+        preview = self.root/'previews'
+        preview.mkdir()
+        target = preview/'desktop.png'
+
+        def screenshot(capture):
+            capture.write_bytes(b'new screenshot')
+            target.write_bytes(b'concurrent output')
+
+        with patch('check_report_layout.find_browser', return_value='browser'), patch('browser_render.Chromium') as transport:
+            transport.return_value.__enter__.return_value.screenshot.side_effect = screenshot
+            result = check(p, self.root/'checks.json', preview_dir=preview)
+        self.assertEqual(result['automatic_status'], 'failed')
+        self.assertEqual(target.read_bytes(), b'concurrent output')
+
+    def test_successful_pdf_remains_recorded_when_browser_cleanup_fails(self):
+        p = self.export()
+        pdf = self.root/'diagnosis.pdf'
+        with patch('check_report_layout.find_browser', return_value='browser'), patch('browser_render.Chromium') as transport:
+            transport.return_value.__exit__.side_effect = OSError('Profile cleanup failed')
+            session = transport.return_value.__enter__.return_value
+            session.load.return_value = {'page_overflow': False, 'overflow': [], 'failed_images': [],
+                                         'fonts_ready': True, 'viewport_matches': True}
+            session.pdf.side_effect = lambda target: target.write_bytes(b'%PDF-synthetic')
+            result = check(p, self.root/'checks.json', pdf=pdf)
+        self.assertEqual(result['browser']['status'], 'failed')
+        self.assertEqual(len(result['browser']['screens']), 2)
+        self.assertEqual(result['automatic_status'], 'failed')
+        self.assertEqual(result['pdf']['status'], 'exported')
+        self.assertEqual(result['pdf']['sha256'], sha256(pdf))
+
+    def test_layout_records_when_html_disappears_after_preflight(self):
+        p = self.export()
+        output = self.root/'checks.json'
+
+        def remove_source(_):
+            p.unlink()
+            return None
+
+        with patch('check_report_layout.find_browser', side_effect=remove_source):
+            result = check(p, output)
+        self.assertEqual(result['static']['status'], 'failed')
+        self.assertEqual(result['browser']['status'], 'unsupported')
+        self.assertEqual(read_json(output), result)
+
+    def test_protected_evidence_drift_blocks_publication_of_staged_pdf(self):
+        manifest_only = self.root/'configuration.json'
+        link_only = self.root/'supplement.txt'
+        link_only.write_text('Original linked evidence', encoding='utf-8')
+        for evidence in (manifest_only, link_only):
+            with self.subTest(path=evidence.name):
+                p = self.export()
+                p.write_text(p.read_text(encoding='utf-8').replace(
+                    '</main>', '<p><a href="supplement.txt">Supplement</a></p></main>'), encoding='utf-8')
+                original = evidence.read_bytes()
+                pdf = self.root/'diagnosis.pdf'
+
+                def change_evidence(capture):
+                    capture.write_bytes(b'%PDF-synthetic')
+                    evidence.write_bytes(b'Changed during print')
+
+                try:
+                    with patch('check_report_layout.find_browser', return_value='browser'), patch('browser_render.Chromium') as transport:
+                        session = transport.return_value.__enter__.return_value
+                        session.load.return_value = {'page_overflow': False, 'overflow': [], 'failed_images': [],
+                                                     'fonts_ready': True, 'viewport_matches': True}
+                        session.pdf.side_effect = change_evidence
+                        result = check(p, self.root/(evidence.stem+'-checks.json'), pdf=pdf)
+                    self.assertEqual(result['automatic_status'], 'failed')
+                    self.assertEqual(result['browser']['status'], 'passed')
+                    self.assertEqual(result['pdf']['status'], 'failed')
+                    self.assertFalse(pdf.exists())
+                    self.assertEqual(result['input_integrity']['changed_paths'], [str(evidence)])
+                    self.assertTrue(any(str(evidence) in message for message in result['static']['errors']))
+                finally:
+                    evidence.write_bytes(original)
+                    pdf.unlink(missing_ok=True)
+
+    def test_protected_drift_during_pdf_copy_withdraws_the_new_pdf(self):
+        import shutil
+        p = self.export()
+        evidence = self.root/'configuration.json'
+        pdf = self.root/'diagnosis.pdf'
+        original_copy = shutil.copyfileobj
+
+        def copy_then_change_evidence(rendered, destination):
+            original_copy(rendered, destination)
+            evidence.write_text('Changed during copy', encoding='utf-8')
+
+        with patch('check_report_layout.find_browser', return_value='browser'), patch('browser_render.Chromium') as transport:
+            session = transport.return_value.__enter__.return_value
+            session.load.return_value = {'page_overflow': False, 'overflow': [], 'failed_images': [],
+                                         'fonts_ready': True, 'viewport_matches': True}
+            session.pdf.side_effect = lambda capture: capture.write_bytes(b'%PDF-synthetic')
+            with patch('check_report_layout.shutil.copyfileobj', side_effect=copy_then_change_evidence):
+                result = check(p, self.root/'checks.json', pdf=pdf)
+        self.assertEqual(result['automatic_status'], 'failed')
+        self.assertEqual(result['browser']['status'], 'passed')
+        self.assertEqual(result['pdf']['status'], 'failed')
+        self.assertEqual(result['input_integrity']['changed_paths'], [str(evidence)])
+        self.assertFalse(pdf.exists())
+
+    def test_layout_inventory_binds_pdf_html_and_companions(self):
+        p = self.export()
+        markdown = self.export('markdown')
+        audit = self.root/'diagnosis.audit.json'
+        pdf = self.root/'diagnosis.pdf'
+        temporary_directory = tempfile.TemporaryDirectory
+
+        def legacy_factory(*, prefix, dir):
+            return temporary_directory(prefix=prefix, dir=dir)
+
+        with patch('check_report_layout.find_browser', return_value='browser'), patch('browser_render.Chromium') as transport:
+            session = transport.return_value.__enter__.return_value
+            session.load.return_value = {'page_overflow': False, 'overflow': [], 'failed_images': [],
+                                         'fonts_ready': True, 'viewport_matches': True}
+            session.pdf.side_effect = lambda target: target.write_bytes(b'%PDF-synthetic')
+            with patch('check_report_layout.tempfile.TemporaryDirectory', side_effect=legacy_factory):
+                result = check(p, self.root/'checks.json', pdf=pdf, companions=[audit, markdown])
+        self.assertEqual(result['static']['status'], 'passed')
+        self.assertEqual(result['pdf']['status'], 'exported')
+        self.assertEqual(result['pdf']['source_html_sha256'], sha256(p))
+        self.assertEqual(result['pdf']['sha256'], sha256(pdf))
+        self.assertEqual(result['pdf']['pagination_review'], 'not_checked')
+        self.assertEqual(result['visual_review']['status'], 'not_checked')
+        self.assertEqual(result['companions'], [
+            {'path': str(path), 'sha256': sha256(path), 'status': 'unchanged'} for path in [audit, markdown]
+        ])
+        self.assertEqual(list(self.root.glob('wireless_report_*')), [])
+
+    def test_changed_companion_is_reported_separately_from_html_structure(self):
+        p = self.export()
+        companion = self.root/'editable.md'
+        companion.write_text('Original', encoding='utf-8')
+        before = sha256(companion)
+
+        def change_companion(_):
+            companion.write_text('Replaced', encoding='utf-8')
+            return None
+
+        with patch('check_report_layout.find_browser', side_effect=change_companion):
+            result = check(p, self.root/'checks.json', companions=[companion])
+        self.assertEqual(result['static']['status'], 'passed')
+        self.assertEqual(result['companions'], [{'path': str(companion), 'sha256': sha256(companion),
+                                                 'status': 'changed', 'initial_sha256': before}])
+        self.assertEqual(result['automatic_status'], 'failed')
+
     def test_checker_does_not_overwrite_linked_evidence(self):
         p = self.export()
         before = sha256(self.root/'measurements.json')
@@ -447,6 +657,48 @@ class ReportDesignTests(unittest.TestCase):
         with patch.object(Figure, 'savefig', save_plot):
             plot(rows, self.root/'timeline', mode='timeline')
         self.assertEqual(limits, [(0, 4), (0, 4)])
+
+    def test_window_figures_require_fresh_directory_and_keep_old_hashes(self):
+        rows = [{'run_id': 'r1', 'entity': 'receiver', 'direction': 'receive', 'condition': 'synthetic',
+                 'pair_id': 'unknown', 'metric': 'delivery', 'unit': 'Mbit/s', 'definition': 'Synthetic interval mean',
+                 'start_s': 0, 'end_s': 1, 'coverage': 1, 'value': 4.0}]
+        output = self.root/'timeline'
+        plot(rows, output, mode='timeline', threshold=2)
+        hashes = {path: sha256(path) for path in output.iterdir()}
+        self.assertEqual({path.suffix for path in hashes}, {'.png', '.svg'})
+        with self.assertRaises((ValueError, FileExistsError)):
+            plot(rows, output, mode='timeline', threshold=3)
+        self.assertEqual(hashes, {path: sha256(path) for path in output.iterdir()})
+
+    def test_window_figures_rollback_failed_publication_and_keep_racing_directory(self):
+        from plot_style import publish_figures
+        import shutil
+
+        rows = [{'run_id': 'r1', 'entity': 'receiver', 'direction': 'receive', 'condition': 'synthetic',
+                 'pair_id': 'unknown', 'metric': 'delivery', 'unit': 'Mbit/s', 'definition': 'Synthetic interval mean',
+                 'start_s': 0, 'end_s': 1, 'coverage': 1, 'value': 4.0}]
+        racing = self.root/'racing'
+
+        def win_race(staging, root):
+            root.mkdir()
+            (root/'sentinel').write_bytes(b'other publisher')
+            publish_figures(staging, root)
+
+        with patch('plot_windows.publish_figures', side_effect=win_race), self.assertRaises(FileExistsError):
+            plot(rows, racing)
+        self.assertEqual({path.name: path.read_bytes() for path in racing.iterdir()}, {'sentinel': b'other publisher'})
+
+        failed = self.root/'failed'
+        copy = shutil.copyfileobj
+
+        def fail_on_svg(source, output):
+            if Path(output.name).suffix == '.svg':
+                raise OSError('simulated publication failure')
+            copy(source, output)
+
+        with patch('plot_style.shutil.copyfileobj', side_effect=fail_on_svg), self.assertRaisesRegex(OSError, 'simulated'):
+            plot(rows, failed)
+        self.assertFalse(failed.exists())
 
 
 if __name__ == '__main__':

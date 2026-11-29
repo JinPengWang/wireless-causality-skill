@@ -10,6 +10,8 @@ For a selected figure or logical table, find the marks/cells described in its re
 
 For a result section, verify that a reader can identify the comparison and practical consequence from the text and primary evidence. Trace the displayed evidence reference to the exact result entry. Check whether any counterexample, negative result or uncertainty that could change the decision remains visible near the conclusion. In a causal section, compare the wording with what the executed design can establish and distinguish it from any proposed follow-up.
 
+For a decision-changing comparison, inspect the support on each side, the weighting and any use of shared support. For an event claim, inspect the anchor basis and check pre-window eligibility separately from each side's follow-up. Interpret absence of a response over the observed interval with the recorded gaps and censoring. When a claim depends on a derived boundary or a mechanism check, verify the relevant source field and transform or the measurement that could distinguish the competing explanations.
+
 Keep the supporting excerpt/result and proposed statement together during review. A separate review pass can reduce dependence on the drafting context, but a second pass by the same model is not independent expert or cross-model verification. Record the actual reviewer and scope. Scientific support still needs judgment.
 
 ## Optional records in an existing v3 ledger

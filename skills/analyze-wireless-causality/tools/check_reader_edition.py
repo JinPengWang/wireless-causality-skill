@@ -19,9 +19,9 @@ from check_report_layout import local_path
 from evidence_model import protected_artifacts, validate_evidence
 from reexport_report import settings_digest
 from report_design import load_theme, presentation_options
-from report_labels import labels
-from report_writer import Writer, anchor
-from result_report import claim_text, evidence_reference, section_items
+from report_labels import labels, result_evidence_label
+from report_writer import Writer, anchor, table_caption
+from result_report import claim_text, evidence_reference, reader_index, section_items
 from review_records import review_cues, validate_review_records
 
 
@@ -89,12 +89,45 @@ class ReaderHTML(HTMLParser):
                 yield from ReaderHTML.descendants(child)
 
 
+def legacy_table_notes(document, table):
+    """Recognize the note immediately after an older standard table wrapper."""
+    wrapper = table['parent']
+    if 'table-wrap' not in (wrapper['attrs'].get('class') or '').split():
+        return []
+    siblings = wrapper['parent']['children']
+    position = next(i for i, node in enumerate(siblings) if node is wrapper)
+    notes = []
+    for node in siblings[position+1:]:
+        if isinstance(node, str):
+            if node.strip():
+                break
+            continue
+        if node['tag'] != 'p' or 'meta' not in (node['attrs'].get('class') or '').split():
+            break
+        if document.exposed(node):
+            notes.append(node)
+    return notes
+
+
 def result_sections_match(document, settings, report, ledger_base, reader, display, label):
+    def text_of(nodes):
+        return normalized(' '.join(document.text(node) for node in nodes))
+
     def marked_text(nodes, marker, key):
-        return normalized(' '.join(document.text(node) for node in nodes
-                                   if node['attrs'].get(marker) == key))
+        return text_of(node for node in nodes if node['attrs'].get(marker) == key)
 
     section_field = 'data-reader-section-field'
+    titles = [node for node in document.nodes if node['tag'] == 'h1' and document.exposed(node)]
+    if len(titles) != 1 or text_of(titles) != normalized(display(report.get('title', label['title']))):
+        return False
+    questions = [node for node in document.nodes
+                 if node['attrs'].get(section_field) == 'question' and document.exposed(node)]
+    if not questions:
+        questions = [node for node in titles[0]['parent']['children']
+                     if isinstance(node, dict) and node['tag'] == 'p' and document.exposed(node)
+                     and 'lead' in (node['attrs'].get('class') or '').split()]
+    if text_of(questions) != normalized(display(report['question'])):
+        return False
     for key, content in (('summary', settings['summary']), ('scope', report['scope']), ('scope-limit', report['limitations'])):
         if marked_text(document.nodes, section_field, key) != normalized(display(content)):
             return False
@@ -102,7 +135,13 @@ def result_sections_match(document, settings, report, ledger_base, reader, displ
                if 'data-reader-section' in node['attrs'] and document.exposed(node)]
     if [node['attrs']['data-reader-section'] for node in visible] != [s['id'] for s in settings['result_sections']]:
         return False
-    items = section_items(report)
+    sidecar = settings['claim_index'] == 'sidecar'
+    if sidecar:
+        audit_ids = [node for node in document.nodes if document.exposed(node)
+                     and node['attrs'].get(section_field) == 'evidence_id']
+        if len(audit_ids) != len(visible):
+            return False
+    items = section_items(report) if not sidecar else {}
     for node, section in zip(visible, settings['result_sections']):
         nodes = [child for child in document.descendants(node) if document.exposed(child)]
         headings = [child for child in nodes if child['tag'] == 'h3']
@@ -138,7 +177,29 @@ def result_sections_match(document, settings, report, ledger_base, reader, displ
                             if caption['tag'] == 'figcaption' and document.exposed(caption)]
                 if len(captions) != 1 or normalized(document.text(captions[0])) != normalized(expected):
                     return False
+        table_nodes = [child for child in nodes if 'data-reader-table' in child['attrs']]
+        notes_by_part = defaultdict(list)
+        for child in nodes:
+            if 'data-reader-table-note' in child['attrs']:
+                notes_by_part[child['attrs']['data-reader-table-note']].append(child)
+        if notes_by_part and notes_by_part.keys() != {part['id'] for part in section['tables']}:
+            return False
+        for table, part in zip(table_nodes, section['tables']):
+            captions = [child for child in table['children']
+                        if isinstance(child, dict) and child['tag'] == 'caption' and document.exposed(child)]
+            if len(captions) != 1 or text_of(captions) != normalized(display(table_caption(part, label))):
+                return False
+            notes = notes_by_part[part['id']] if notes_by_part else legacy_table_notes(document, table)
+            if text_of(notes) != normalized(display(part['note'])):
+                return False
         actual_evidence = [child for child in nodes if 'data-reader-evidence' in child['attrs']]
+        if sidecar:
+            ids = [child for child in nodes if child['attrs'].get(section_field) == 'evidence_id']
+            if (actual_evidence or len(ids) != 1
+                    or normalized(document.text(ids[0])) != normalized(result_evidence_label(section['id'], label))
+                    or any(child['tag'] == 'a' for child in document.descendants(ids[0]))):
+                return False
+            continue
         if len(actual_evidence) != len(section['evidence']):
             return False
         for child, ref in zip(actual_evidence, section['evidence']):
@@ -158,6 +219,21 @@ def result_sections_match(document, settings, report, ledger_base, reader, displ
         link_targets = {link['attrs'].get('href') for link in nodes if link['tag'] == 'a'}
         if any('#'+anchor('claim', key) not in link_targets for key in section['claim_ids']):
             return False
+    return True
+
+
+def print_companion_matches(document, audit_name):
+    labels = [node for node in document.nodes if document.exposed(node)
+              and 'print-companion-label' in (node['attrs'].get('class') or '').split()]
+    if len(labels) != 1:
+        return False
+    node = labels[0]
+    if any(not isinstance(child, str) for child in node['children']) or ''.join(node['children']) != audit_name:
+        return False
+    while node is not None:
+        if node['tag'] == 'a':
+            return False
+        node = node['parent']
     return True
 
 
@@ -200,6 +276,7 @@ def check(request, base):
     theme = load_theme(theme_path)
     settings = presentation_options(report, presentation, numeric, theme)
     result_edition = 'result_sections' in settings
+    sidecar = settings.get('claim_index') == 'sidecar'
     review = validate_review_records(report, presentation)
     checks = []
 
@@ -219,11 +296,12 @@ def check(request, base):
         for field in ['dependencies', 'configurations']:
             if not isinstance(renderer[field], list):
                 raise ValueError('Custom renderer '+field+' must be a list of hashed artifacts')
-            for dependency in renderer[field]:
-                descriptor(dependency)
-        if config not in {descriptor(value) for value in renderer['configurations']}:
+        for dependency in renderer['dependencies']:
+            descriptor(dependency)
+        configurations = {descriptor(value) for value in renderer['configurations']}
+        if config not in configurations:
             raise ValueError('Custom renderer configurations must include the checked presentation')
-        if theme_path and theme_path not in {descriptor(value) for value in renderer['configurations']}:
+        if theme_path and theme_path not in configurations:
             raise ValueError('Custom renderer configurations must include the checked theme override')
     else:
         require_keys(renderer, {'kind'}, {'kind'}, 'standard renderer')
@@ -231,15 +309,21 @@ def check(request, base):
     document = ReaderHTML(reader.read_text(encoding='utf-8-sig'))
     audit = read_json(audit_path)
     trace = audit.get('presentation', {})
-    binding = (audit.get('ledger') == report and trace.get('presentation') == presentation
+    audit_base = audit.get('ledger_base')
+    # The standard exporter records the resolved base. Compare paths without
+    # opening or resolving an arbitrary directory supplied by the audit.
+    binding = (isinstance(audit_base, str) and Path(audit_base) == ledger.parent
+               and audit.get('ledger') == report and trace.get('presentation') == presentation
                and trace.get('theme') == theme and audit.get('numerical_checks') == numeric)
-    record('audit_binding', binding, 'Audit must bind the same ledger, presentation, effective theme and current numerical checks')
+    record('audit_binding', binding, 'Audit must bind the same ledger, evidence base, presentation, effective theme and current numerical checks')
+    if sidecar:
+        record('reader_index_binding', audit.get('reader_index') == reader_index(report, settings, numeric, presentation),
+               'The grouped evidence IDs resolve to exactly the checked claims, sources, figures and tables')
     if not custom:
         record('standard_renderer', trace.get('renderer') == 'whitepaper-v1', 'Standard companion uses the existing whitepaper renderer')
 
     manifests = [n for n in document.nodes if n['tag'] == 'meta' and n['attrs'].get('name') == 'wireless-source-manifest']
     manifest_ok = len(manifests) == 1
-    manifest_entries = []
     if manifest_ok:
         from common import parse_json
         try:
@@ -269,6 +353,9 @@ def check(request, base):
             except ValueError:
                 pass
     record('audit_link', linked, 'The reader must expose a local link to the checked audit sidecar')
+    if sidecar:
+        record('print_companion', print_companion_matches(document, audit_path.name),
+               'The marked printable companion label must be the checked audit filename in plain text')
     record('offline_structure', not document.errors and all(n['attrs'].get('src', '').startswith('data:image/')
            for n in document.nodes if n['tag'] == 'img'), 'No active resource elements or nonembedded images; URLs are never fetched')
 
@@ -282,7 +369,7 @@ def check(request, base):
         del expected['items']
         del names['items']
         expected.update(sections={section['id'] for section in settings['result_sections']},
-                        claims=set(settings['claim_ids']),
+                        claims=set() if sidecar else set(settings['claim_ids']),
                         figures={figure['id'] for section in settings['result_sections'] for figure in section['figures']})
         names['sections'] = 'section'
     marked = {}
@@ -349,7 +436,13 @@ def check(request, base):
 
     if result_edition:
         record('result_sections', result_sections_match(document, settings, report, ledger.parent, reader, display, label),
-               'Visible result sections match authored text, visual order and exact evidence links')
+               'The report header, result sections and table captions and notes match the authored reader edition')
+    if sidecar:
+        claim_prefix = '#'+anchor('claim', '')
+        stale_links = any(node['tag'] == 'a' and document.exposed(node)
+                          and (node['attrs'].get('href') or '').startswith(claim_prefix) for node in document.nodes)
+        record('sidecar_claim_links', not stale_links, 'Sidecar reports have no visible links to omitted claim targets')
+    elif result_edition:
         expected_claims = {claim['id']: claim for claim in numeric.get('claims', [])}
         claims_ok = True
         for identity in settings['claim_ids']:
@@ -405,7 +498,8 @@ def check(request, base):
                         matching_value = (len(values) == 1 and values[0]['attrs']['data-reader-cell'] == claim
                                           and normalized(document.text(values[0])) == normalized(display(expected_cell['text'])))
                         links = [node for node in descendants if node['tag'] == 'a' and document.exposed(node)]
-                        matching_link = (len(links) == 1 and links[0]['attrs'].get('href') == '#'+anchor('claim', claim)
+                        matching_link = (not links if sidecar else
+                                         len(links) == 1 and links[0]['attrs'].get('href') == '#'+anchor('claim', claim)
                                          and normalized(document.text(links[0])) in {claim, '['+claim+']'}
                                          and claim_target_exists(claim))
                         extra_text = normalized(remaining_text(actual_cell, [*values, *links]))
@@ -413,7 +507,8 @@ def check(request, base):
                             table_values_ok = False
                     elif values or normalized(document.text(actual_cell)) != normalized(display(expected_cell['text'])):
                         table_values_ok = False
-    record('table_values', table_values_ok, 'Marked logical table parts retain columns, rows, rounded cell values and their claim links')
+    record('table_values', table_values_ok, 'Marked logical table parts retain columns, rows, rounded cell values and claim identities' if sidecar else
+           'Marked logical table parts retain columns, rows, rounded cell values and their claim links')
     readings_ok = all((any(normalized(document.text(node)) == normalized(display(reading)) for node in marked['readings'].get(key, []))
                        or normalized(' '.join(document.text(node) for node in marked['readings'].get(key, []))) == normalized(display(reading)))
                       for key, reading in settings['readings'].items())

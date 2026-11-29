@@ -2,7 +2,7 @@
 
 For new runs, use a fresh `run_root` outside `skill_root` and skill-discovery directories. Keep reusable source tools in `<skill_root>/tools/`; store run-specific adapters/reproduction scripts in `<run_root>/tools/`, settings/intermediates in `<run_root>/logs/`, and selected outputs in `<run_root>/results/`. Keep private/runtime files out of source-control commits unless intentionally published or generalized. Preserve the existing live installation connection and historical paths; this convention does not migrate old runs.
 
-Use the task-selected Python interpreter. Core runtime dependencies are in tools/requirements.txt. Do not install all optional causal/ML dependencies for simple comparisons.
+Use the task-selected Python interpreter (3.9 or newer). Core runtime dependencies are in tools/requirements.txt. Before processing large inputs, run `check_environment.py` with repeatable `--require` choices for the actual workflow, such as `workbook`, `statistics`, `plots`, `html`, `snapshot` and `pdf`. A missing required prerequisite returns exit 1. The PDF capability checks package discovery and the existing browser executable. Launch and rendered output have their own checks.
 
 ## Working directory and path bases
 
@@ -24,13 +24,14 @@ Do not rewrite historical requests to a different path base. Regression fixtures
 
 | Tool | Input | Output and scope |
 |---|---|---|
-| check_environment.py | optional expected interpreter prefix | interpreter and dependency versions; no mutation |
+| check_environment.py | optional expected interpreter prefix, repeatable required capability, optional explicit browser | interpreter, prerequisite discovery and dependency versions; no mutation |
 | audit_workbooks.py | explicit XLSX paths; optional sheet/header row/sample limit | streaming profiles, missingness, examples and hashes; no semantic inference |
 | quality_profile.py | explicit table/time mapping, optional identity/key columns and bounded diagnostic settings | source-row examples, time-order issues, duplicate candidates, occupied-bin density and conditional forward gaps; no repair or missing-cause inference |
 | build_windows.py | versioned JSON mapping | normalized windows with metadata, coverage and source rows |
 | compare_runs.py | normalized window JSON; optional reference | duration-weighted or pooled-count per-run summaries and equal-pair contrasts |
 | detect_events.py | one selected series and threshold policy | excursions, integrated deficit and onset/recovery censoring |
-| plot_windows.py | normalized windows, mode, optional shared theme/language labels | direction/condition/metric-separated ECDF or separate-run traces; dense-series panels retain every eligible entity |
+| profile_excursions.py | [excursion request](performance-excursions.md#profile-the-observed-excursions) with hashed normalized windows and explicit threshold policy | recording-level quantiles, assessed time, excursions and example locators |
+| plot_windows.py | normalized windows, mode, optional exact metric/direction/recording filters, timeline threshold, shared theme and labels | ECDF or separate-run traces, with shown recording IDs and image hashes |
 | plot_results.py | an existing comparison or causal result, optional shared theme and English or Chinese labels | PNG plots of supported results and a `figures.json` inventory with status and source locations |
 | wifi_frames.py | normalized JSON request | compressed BA decoding, observed retry chains or rate proxy |
 | causal_analysis.py | explicit variables, units, controls, design and normalized records | per-recording association/prediction or independent paired contrast; attempts, diagnostics, influence and test-family results |
@@ -109,9 +110,9 @@ See [causal-investigation.md](causal-investigation.md) for the normalized record
 
 See [evidence-claims.md](evidence-claims.md) for atomic numeric claims, table/JSON locators, expression/unit rules, v3 assessment/provenance fields, legacy v2 support and separate report exporters. Evidence hashes, calculation checks and semantic/causal review have distinct meanings. Images are optional; if included they still require integrity and readability checks. New work uses ledger schema_version=3. Existing v2 reports remain readable with numerical verification explicitly not performed.
 
-See [report-design.md](report-design.md) for presentation v3 result sections, evidence links, visual IDs, per-visual readings, compatibility, shared themes, table formatting and layout review. Preserve analysis and evidence across presentation changes. Browser rendering is optional and uses an existing Chromium executable plus optional websocket-client.
+See [report-design.md](report-design.md) for presentation v3 result sections, grouped evidence references through `claim_index: sidecar`, visual IDs, per-visual readings, table formatting and layout review. The layout command accepts repeatable `--companion` paths for an artifact inventory. Browser rendering uses an existing Chromium executable and optional websocket-client.
 
-Run one `plot_results.py` invocation per existing result file. Use `--comparison` for output from `compare_runs.py` or `--causal` for output from `causal_analysis.py` and supply a fresh `--output-dir`. The optional `--language` supports `en` and `zh-CN` and `--theme` accepts shared theme overrides. Inspect the `figures.json` status and source pointers before placing an output figure into the ledger. This tool visualizes recorded results and does not perform inference.
+Use a fresh `--output-dir` for each `plot_windows.py` or `plot_results.py` invocation. Both stage their images before publication, reject existing destinations and write `figures.json` after the images. Run one `plot_results.py` invocation per existing result file. Use `--comparison` for output from `compare_runs.py` or `--causal` for output from `causal_analysis.py`. The optional `--language` supports `en` and `zh-CN` and `--theme` accepts shared theme overrides. Inspect the `figures.json` status and source pointers before placing an output figure into the ledger. This tool visualizes recorded results and does not perform inference.
 
 Run all regression cases from `run_root` with `python -B -m unittest discover -s "<skill_root>/tools" -p "test_*.py"`. A platform-denied hardlink integration test is reported as skipped, not passed. Keep runtime artifacts out of commits and do not claim a test ran merely because a planned check appears in a template.
 

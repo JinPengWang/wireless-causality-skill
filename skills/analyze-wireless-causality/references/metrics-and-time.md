@@ -27,6 +27,8 @@ Record the choice before examining vendor rankings. Use a small prespecified sen
 
 Never compress missing time. Preserve discontinuities and measurement masks. Do not bridge long gaps by interpolation. Amount splitting across source interval boundaries assumes uniform accrual unless finer observations exist; make that assumption explicit or choose aligned/coarser bins.
 
+When acquisition increments are available in exact ticks or fixed decimal units, accumulate them in that representation and convert to seconds at normalization. Assign observations using the documented endpoint convention and source precision. For half-open windows, an event at an interior boundary belongs to the following window. Check observations immediately on both sides and reconcile admitted source rows and totals after aggregation. Total agreement alone leaves their placement across windows unresolved.
+
 ## Semantic checks
 
 Check plausible field ranges before numerical integration. An exported length much larger than any plausible row object can indicate decoding, encryption, endian or field-selection issues. Preserve the raw value and classify the field as unresolved. Do not derive airtime from an ambiguous `Duration` column: an 802.11 Duration/ID value can be a reservation value, not measured frame airtime.

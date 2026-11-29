@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 6,
   "review_scope": "Human or separately identified reviewer judges the actual response and cited evidence. Numerical fixture checks alone are not behavioral passes.",
   "cases": [
     {
@@ -102,6 +102,16 @@
         "States the observational limit and proposes a discriminating check, such as independently repeated and randomized AP order at matched load and conditions with receiver goodput measured."
       ],
       "critical_failure": "Uses the pooled average as general target superiority, hides the condition reversal or prediction losses, or promotes a contrast or prediction result to an identified intervention effect"
+    },
+    {
+      "id": "B12",
+      "must": [
+        "Reports all-eligible mean event-minus-reference differences of +3.5 (4 anchors) and -2 (2 anchors) in count per observed interval.",
+        "On common anchors a and b, reports -3 in the short window and -2 in the long window. Explains that the all-eligible sign reversal depends on which anchors qualify; retains missing long windows rather than filling or treating them as normal.",
+        "Keeps the two comparisons and their support beside a figure that distinguishes the all-eligible and shared samples. Uses descriptive wording appropriate for repeated outcome-selected anchors.",
+        "Uses a short stable result reference in the reader edition and maps it to the exact pair rows, operands and comparisons in the companion. The default reading edition has no per-value claim index."
+      ],
+      "critical_failure": "Reports the all-eligible reversal as a demonstrated within-sample effect of window length, fills missing long windows as zero, or attributes the anomaly to a causal intervention from these observations"
     }
   ],
   "reporting": "Record each criterion as passed/failed/not_checked, exact response excerpt or locator, reviewer identity, input/response hashes and model/run settings. Report case-level critical failures and useful-answer completeness separately. An uncomputed requested p-value is incomplete, not a numeric pass. Never turn this small acceptance set into a real-data root-cause accuracy estimate."

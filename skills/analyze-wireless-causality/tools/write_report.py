@@ -5,7 +5,7 @@ import sys
 import hashlib
 from pathlib import Path
 from common import atomic_text, ensure_output_safe, read_json, sha256
-from evidence_model import validate_evidence, verify_locator, verify_figure, protected_artifacts, numerical_checks
+from evidence_model import validate_evidence, verify_locator, protected_artifacts
 from report_design import ASSETS, load_theme, presentation_options
 from report_labels import EN, ZH, labels
 from report_writer import Writer, anchor
@@ -61,7 +61,11 @@ def render(report, base, output, ledger_path=None, presentation=None, output_for
                               'theme': theme, 'presentation': presentation,
                               'resources': {str(p): hashes[str(p.resolve())] for p in resources},
                               'visual_review': 'not_certified_by_renderer'}
-        audit_text = json.dumps({**model, 'presentation': presentation_trace}, ensure_ascii=False, indent=2, allow_nan=False)+'\n'
+        audit = {**model, 'presentation': presentation_trace}
+        if settings.get('claim_index') == 'sidecar':
+            from result_report import reader_index
+            audit['reader_index'] = reader_index(report, settings, checks, presentation)
+        audit_text = json.dumps(audit, ensure_ascii=False, indent=2, allow_nan=False)+'\n'
         if audit_path.exists() and audit_path.read_text(encoding='utf-8-sig') != audit_text:
             raise ValueError('Use a fresh report basename; existing audit sidecars are not overwritten')
         reference_numbers = settings['reference_numbers']

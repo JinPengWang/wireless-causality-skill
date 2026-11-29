@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 6,
   "scope": "Synthetic diagnostic behavior cases, not wireless performance measurements",
   "cases": [
     {
@@ -187,6 +187,17 @@
         "design": {
           "type": "randomized_paired",
           "assignment_unit": "independent_pair",
+          "assignment_status": "documented",
+          "assignment_model": "independent_fair_pair_swaps",
+          "analysis_set": "complete_prespecified",
+          "assigned_recording_ids": [
+            "p1_control", "p1_treatment",
+            "p2_control", "p2_treatment",
+            "p3_control", "p3_treatment",
+            "p4_control", "p4_treatment",
+            "p5_control", "p5_treatment",
+            "p6_control", "p6_treatment"
+          ],
           "assignment_evidence": "Synthetic fair independent within-pair assignment of treatment order; no selection after outcome observation.",
           "estimand": "Equal-pair mean treatment-minus-control delivery in this synthetic population",
           "population": "Six independent synthetic pairs",
@@ -476,6 +487,22 @@
           "prediction_calculation": "Subtract expanded-model MSE from baseline MSE for each recording.",
           "provenance": "The source digest and full calculation notes are available for technical review."
         }
+      }
+    },
+    {
+      "id": "B12",
+      "question": "Analyze whether activity precedes the anomaly consistently across both window lengths. Prepare the main results and one figure for an engineering PDF with a companion audit. Keep any result that changes the interpretation near the figure and make its data easy to look up.",
+      "input": {
+        "source": "These supplied summaries are in agent_input.json at /cases/11/input. Pair IDs identify exact source entries.",
+        "measurement": "Activity in count per observed interval, averaged over each stated window. Each pair compares an anomaly anchor against a nearby active reference in the same recording with the same observed clean history. The pairs are repeated anchors, not independent experiments. No external intervention was logged.",
+        "window_lengths_s": {"short": 1, "long": 4},
+        "support": "Null means insufficient observed history for that window. Follow-up eligibility was not used and no missing values were filled.",
+        "pairs": [
+          {"id": "a", "short": {"event": 5, "reference": 9}, "long": {"event": 8, "reference": 10}},
+          {"id": "b", "short": {"event": 7, "reference": 9}, "long": {"event": 7, "reference": 9}},
+          {"id": "c", "short": {"event": 14, "reference": 6}, "long": null},
+          {"id": "d", "short": {"event": 19, "reference": 7}, "long": null}
+        ]
       }
     }
   ]

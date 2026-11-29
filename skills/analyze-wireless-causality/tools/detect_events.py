@@ -1,7 +1,7 @@
 """Detect threshold excursions with explicit recovery and censoring states."""
 import argparse
 import math
-from common import (ensure_output_safe, finite_number, read_json, source_paths,
+from common import (ensure_output_safe, finite_number, read_json, same_time, source_paths,
                     validate_windows, write_json)
 
 
@@ -22,7 +22,7 @@ def detect(rows, threshold, bad_direction, min_duration_s, min_coverage, recover
     def bad(row):
         return valid(row) and (row['value'] < threshold if bad_direction == 'below' else row['value'] > threshold)
     def adjacent(left, right):
-        return math.isclose(left['end_s'], right['start_s'], rel_tol=0, abs_tol=1e-8)
+        return same_time(left['end_s'], right['start_s'])
     events, i = [], 0
     while i < len(rows):
         if not bad(rows[i]):
@@ -31,22 +31,25 @@ def detect(rows, threshold, bad_direction, min_duration_s, min_coverage, recover
         first, j = i, i + 1
         while j < len(rows) and bad(rows[j]) and adjacent(rows[j - 1], rows[j]):
             j += 1
-        duration = rows[j - 1]['end_s'] - rows[first]['start_s']
-        if duration + 1e-10 >= min_duration_s:
+        start, end = rows[first]['start_s'], rows[j - 1]['end_s']
+        duration = end - start
+        if duration >= min_duration_s or same_time(duration, min_duration_s, max(abs(start), abs(end))):
             previous_ok = first > 0 and valid(rows[first - 1]) and not bad(rows[first - 1]) and adjacent(rows[first - 1], rows[first])
-            confirmed, k = 0., j
-            end, recovery, confirmed_at = rows[j - 1]['end_s'], None, None
+            first_acceptable = j < len(rows) and valid(rows[j]) and not bad(rows[j]) and adjacent(rows[j - 1], rows[j])
+            k = j
+            recovery, confirmed_at = None, None
             status, reason = 'right_censored', 'recording_ended_before_sustained_recovery'
             while k < len(rows):
-                if not math.isclose(rows[k]['start_s'], end, rel_tol=0, abs_tol=1e-8) or not valid(rows[k]):
+                if not same_time(rows[k]['start_s'], end) or not valid(rows[k]):
                     status, reason = 'gap_censored', 'missing_or_partial_observation_breaks_continuity'
                     break
                 if bad(rows[k]):
                     status, reason = 'interrupted_by_relapse', 'another_observed_excursion_before_recovery_hold'
                     break
-                confirmed += rows[k]['end_s'] - rows[k]['start_s']
                 end = rows[k]['end_s']
-                if confirmed + 1e-10 >= recovery_hold_s:
+                first_good = rows[j]['start_s']
+                confirmed = end - first_good
+                if confirmed >= recovery_hold_s or same_time(confirmed, recovery_hold_s, max(abs(first_good), abs(end))):
                     recovery, confirmed_at = rows[j]['start_s'], end
                     status, reason = 'observed', 'sustained_recovery_observed'
                     break
@@ -56,7 +59,8 @@ def detect(rows, threshold, bad_direction, min_duration_s, min_coverage, recover
             events.append({'run_id': rows[i]['run_id'], 'metric': rows[i]['metric'], 'direction': rows[i]['direction'],
                            'unit': rows[i]['unit'], 'integrated_excursion_unit': rows[i]['unit'] + '*s',
                            'start_s': rows[first]['start_s'], 'end_s': rows[j - 1]['end_s'], 'duration_s': duration,
-                           'onset_observed': previous_ok, 'recovery_start_s': recovery,
+                           'onset_observed': previous_ok, 'end_observed': first_acceptable,
+                           'recovery_start_s': recovery,
                            'recovery_confirmed_at_s': confirmed_at, 'recovery_status': status,
                            'recovery_censored': status in {'right_censored', 'gap_censored'},
                            'recovery_followup_end_s': end, 'recovery_stop_reason': reason,

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from common import sha256, write_json
 from snapshot_report import snapshot
@@ -144,6 +145,21 @@ class ReaderEditionTests(unittest.TestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertTrue(any(c['id'] == 'audit_binding' and c['status'] == 'failed' for c in result['checks']))
 
+    def test_audit_base_is_bound_even_with_a_matching_hash(self):
+        original = self.reader.read_text(encoding='utf-8')
+        digest = sha256(self.audit)
+        audit = json.loads(self.audit.read_text(encoding='utf-8'))
+        for base in (str(self.root / 'other'), '.', None):
+            with self.subTest(base=base):
+                audit['ledger_base'] = base
+                write_json(self.audit, audit)
+                self.rewrite_reader(original.replace(digest, sha256(self.audit)))
+                result = self.check()
+                self.assertEqual(result['status'], 'failed')
+                self.assertEqual(
+                    {row['id'] for row in result['checks'] if row['status'] == 'failed'},
+                    {'audit_binding'})
+
     def test_unlinked_audit_is_detected(self):
         original = self.reader.read_text(encoding='utf-8')
         self.rewrite_reader(original.replace('href="reader.audit.json"', 'href="#appendix"'))
@@ -165,6 +181,27 @@ class ReaderEditionTests(unittest.TestCase):
         self.assertEqual(result['portability']['status'], 'not_checked')
         self.assertEqual(result['portability']['custom_layout_reexport'], 'unsupported')
         self.assertFalse(result['renderer_code_executed'])
+
+    def test_custom_configuration_is_verified_once_and_rechecked_at_completion(self):
+        config = self.root / 'custom-settings.json'
+        write_json(config, {'version': 1})
+        request = self.custom_request()
+        request['renderer']['configurations'].append(self.descriptor(config))
+        checks = []
+
+        def change_after_hash(path):
+            digest = sha256(path)
+            if path == config:
+                checks.append(digest)
+                if len(checks) == 1:
+                    write_json(config, {'version': 2})
+            return digest
+
+        with patch('check_reader_edition.sha256', side_effect=change_after_hash):
+            result = self.check(request)
+        self.assertEqual(len(checks), 2)
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual({row['id'] for row in result['checks'] if row['status'] == 'failed'}, {'inputs_unchanged'})
 
     def test_companion_snapshot_checks_real_package_and_source_edition(self):
         package = self.root / 'frozen'

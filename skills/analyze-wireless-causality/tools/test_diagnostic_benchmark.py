@@ -25,8 +25,16 @@ class DiagnosticBenchmarkTests(unittest.TestCase):
             self.assertEqual(report['mean_difference_by_condition'], {'stationary': 12, 'motion': -8})
             self.assertEqual([row['delta_mse'] for row in report['prediction']], [-2, -1, 1])
             self.assertEqual(report['prediction'][0]['pointer'], '/cases/10/input/prediction_results/0')
+            sensitivity = r['B12']
+            self.assertEqual(sensitivity['pairs_pointer'], '/cases/11/input/pairs')
+            self.assertEqual(sensitivity['all_eligible'], {
+                'short': {'count': 4, 'mean_difference': 3.5},
+                'long': {'count': 2, 'mean_difference': -2},
+            })
+            self.assertEqual(sensitivity['common_anchors'], ['a', 'b'])
+            self.assertEqual(sensitivity['common_mean_difference'], {'short': -3, 'long': -2})
             manifest=read_json(root/'manifest.json')
-            self.assertEqual(manifest['benchmark_version'], 4)
+            self.assertEqual(manifest['benchmark_version'], 6)
             self.assertEqual(manifest['behavioral_review'],'not_checked')
             self.assertTrue(all(sha256(root/name)==h for name,h in manifest['artifacts'].items()))
             self.assertTrue(any(Path(p).name == 'wifi-analysis.md' for p in manifest['sources']))

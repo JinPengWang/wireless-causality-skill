@@ -75,6 +75,27 @@ class ToolsTests(unittest.TestCase):
     def test_duplicate_headers_rejected(self):
         p=self.workbook(['a','a'],[[1,2]])
         with self.assertRaises(ValueError):list(table_rows(p))
+    def test_malformed_delimited_record_cannot_swallow_remaining_rows(self):
+        for suffix, separator in [('csv', ','), ('tsv', '\t')]:
+            with self.subTest(suffix=suffix):
+                path = self.root / f'capture.{suffix}'
+                lines = [('begin', 'end', 'value', 'note'), ('0', '1', '100', '"unclosed'),
+                         ('1', '2', '5', 'valid'), ('2', '3', '4', 'valid')]
+                path.write_bytes(('\n'.join(separator.join(row) for row in lines) + '\n').encode('utf-8'))
+                with self.assertRaisesRegex(ValueError, rf'{suffix.upper()}.*record 2.*physical line 4'):
+                    list(table_rows(path))
+    def test_valid_multiline_delimited_records_preserve_logical_row_numbers(self):
+        for suffix, separator in [('csv', ','), ('tsv', '\t')]:
+            with self.subTest(suffix=suffix):
+                path = self.root / f'capture.{suffix}'
+                content = (f'comment\nvalue{separator}note\n'
+                           f'100{separator}"line one\nline two ""quoted"""\n\n'
+                           f'5{separator}next\n')
+                path.write_bytes(content.encode('utf-8'))
+                self.assertEqual(list(table_rows(path, header_row=2)), [
+                    (3, {'value': '100', 'note': 'line one\nline two "quoted"'}),
+                    (5, {'value': '5', 'note': 'next'}),
+                ])
     def test_multiple_sources_cannot_double_count(self):
         q=self.request([[0,1,8,0,1]]);q['sources'].append(copy.deepcopy(q['sources'][0]))
         with self.assertRaises(ValueError):build(q)
@@ -122,6 +143,13 @@ class ToolsTests(unittest.TestCase):
     def test_retry_unknown_address_rejected(self):
         f=self.frames();f[0]['transmitter']='unknown'
         with self.assertRaises(ValueError):observed_retry_chains(f,.1)
+    def test_retry_rejects_unknown_capture_and_endpoint_markers(self):
+        for field in ('capture_id', 'transmitter', 'receiver'):
+            for placeholder in (' N/A ', 'NA', 'null', 'UNSPECIFIED'):
+                with self.subTest(field=field, placeholder=placeholder):
+                    frames = [{**row, field: placeholder} for row in self.frames()]
+                    with self.assertRaisesRegex(ValueError, 'Explicit capture and transmitter/receiver'):
+                        observed_retry_chains(frames, .1)
     def test_retry_sequence_reuse_splits(self):
         f=self.frames();f[2]['retry']=0
         self.assertEqual(len(observed_retry_chains(f,.1)['chains']),2)

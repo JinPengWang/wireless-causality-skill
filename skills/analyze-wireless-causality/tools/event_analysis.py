@@ -1,28 +1,47 @@
 """Event-relative summaries across declared layers, retaining alignment uncertainty and gaps."""
 import math
-from common import finite_number, known_identity, require_keys, validate_windows
+from common import finite_number, known_identity, require_keys, same_time, validate_windows
 
 
-def same_boundary(left, right):
-    tolerance = max(1e-9, 4*math.ulp(left), 4*math.ulp(right))
-    return math.isclose(left, right, rel_tol=0., abs_tol=tolerance)
+def clipped_window(row, start, end, arithmetic_scale):
+    left, right = row['start_s'], row['end_s']
+    if ((left < start and same_time(right, start, arithmetic_scale))
+            or (right > end and same_time(left, end, arithmetic_scale))):
+        return None
+    left, right = max(start, left), min(end, right)
+    return (left, right) if right > left else None
 
 
-def phase_summary(rows, start, end, split_policy='reject'):
-    selected, excluded, total, exposure = [], [], 0., 0.
+def phase_summary(rows, start, end, split_policy='reject', arithmetic_scale=0.):
+    if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+        raise ValueError('Phase endpoints are not distinguishable on the supplied time scale')
+    selected, excluded, weights, terms = [], [], [], []
+    unobserved = False
     for index, row in rows:
-        overlap = max(0., min(end, row['end_s']) - max(start, row['start_s']))
-        if overlap <= 0 or row['value'] is None or row['coverage'] < 1:
+        bounds = clipped_window(row, start, end, arithmetic_scale)
+        if bounds is None:
             continue
-        if split_policy == 'reject' and (row['start_s'] < start or row['end_s'] > end):
+        if row['value'] is None or row['coverage'] < 1:
+            unobserved = True
+            continue
+        crosses_start = row['start_s'] < start and not same_time(row['start_s'], start, arithmetic_scale)
+        crosses_end = row['end_s'] > end and not same_time(row['end_s'], end, arithmetic_scale)
+        if split_policy == 'reject' and (crosses_start or crosses_end):
             excluded.append(index)
             continue
-        exposure += overlap
-        total += row['value'] * overlap
+        overlap = bounds[1] - bounds[0]
+        weights.append(overlap)
+        terms.append(row['value'] * overlap)
         selected.append(index)
-    return {'start_s': start, 'end_s': end, 'value': total / exposure if exposure else None,
-            'observed_s': exposure, 'requested_s': end-start,
-            'coverage': min(1., exposure/(end-start)), 'window_indices': selected, 'excluded_boundary_windows': excluded,
+    exposure = math.fsum(weights)
+    requested = end - start
+    coverage = min(1., exposure / requested)
+    if exposure and not excluded and not unobserved and same_time(
+            exposure, requested, max(abs(start), abs(end), abs(arithmetic_scale))):
+        coverage = 1.
+    return {'start_s': start, 'end_s': end, 'value': math.fsum(terms) / exposure if exposure else None,
+            'observed_s': exposure, 'requested_s': requested,
+            'coverage': coverage, 'window_indices': selected, 'excluded_boundary_windows': excluded,
             'split_policy': split_policy, 'within_window_allocation_assumption': 'uniform' if split_policy == 'uniform' else None,
             'weighting': 'overlap-duration mean of fully observed interval means; partial windows excluded'}
 
@@ -36,15 +55,16 @@ def threshold_followup(rows, start, end):
     """
     cursor, observed, last_observed_end, gaps = start, 0., None, []
     for _, row in rows:
-        left, right = max(start, row['start_s']), min(end, row['end_s'])
-        if right <= left or row['value'] is None or row['coverage'] < 1:
+        bounds = clipped_window(row, start, end, start)
+        if bounds is None or row['value'] is None or row['coverage'] < 1:
             continue
-        if left > cursor and not same_boundary(left, cursor):
+        left, right = bounds
+        if left > cursor and not same_time(left, cursor):
             gaps.append([cursor, left])
         observed += max(0., right-max(left, cursor))
         cursor = max(cursor, right)
         last_observed_end = cursor
-    close_end = same_boundary(cursor, end)
+    close_end = same_time(cursor, end, start)
     if last_observed_end is None or (cursor < end and not close_end):
         gaps.append([cursor, end])
     # Normalize floating-point continuity in the same way as the onset scan.
@@ -70,14 +90,16 @@ def analyze(request, data):
         raise ValueError('Signal ids must be distinct')
     recording_units = {}
     windows = validate_windows(data['windows'])
-    pre, post = request['pre_interval_s'], request['post_interval_s']
-    for pair in [pre, post]:
+    intervals = []
+    for name in ('pre_interval_s', 'post_interval_s'):
+        pair = request[name]
         if not isinstance(pair, list) or len(pair) != 2:
             raise ValueError('Each relative phase interval needs two endpoints')
-        for value in pair:
-            finite_number(value, 'phase endpoint')
+        pair = [finite_number(value, 'phase endpoint') for value in pair]
         if pair[1] <= pair[0]:
             raise ValueError('Phase interval must have positive duration')
+        intervals.append(pair)
+    pre, post = intervals
     if pre[1] > 0 or post[0] < 0:
         raise ValueError('Pre interval must precede zero and post interval must follow zero')
     if not isinstance(request['events'], list) or not request['events'] or not request['signals']:
@@ -104,6 +126,7 @@ def analyze(request, data):
             require_keys(signal, ['id', 'layer', 'metric', 'relative_clock_uncertainty_s'],
                          ['id', 'layer', 'metric', 'relative_clock_uncertainty_s', 'threshold', 'bad_direction', 'hold_s'], 'signal')
             entry = {'event_id': event['id'], 'unit_id': event['unit_id'], 'signal_id': signal['id'],
+                     'contrast_status': 'not_assessable',
                      'layer': signal['layer'], 'anchor_origin': event['origin'], 'anchor_evidence': event['evidence']}
             run_id = event['recordings'].get(signal['id'])
             rows = [(i, w) for i, w in enumerate(windows) if w['run_id'] == run_id and w['metric'] == signal['metric']]
@@ -123,27 +146,38 @@ def analyze(request, data):
                     raise ValueError('Clock uncertainty cannot be negative')
             uncertainty = None if clock is None or a_unc is None else float(clock + a_unc)
             # All mapped signals must already use the declared common anchor coordinate.
-            before = phase_summary(rows, anchor+pre[0], anchor+pre[1], split_policy)
-            after = phase_summary(rows, anchor+post[0], anchor+post[1], split_policy)
+            before = phase_summary(rows, anchor+pre[0], anchor+pre[1], split_policy, anchor)
+            after = phase_summary(rows, anchor+post[0], anchor+post[1], split_policy, anchor)
             phase_order = uncertainty is not None and pre[1] <= -uncertainty and post[0] >= uncertainty
-            entry.update(status='executed', recording_id=run_id, metric=signal['metric'], unit=rows[0][1]['unit'],
+            delta = after['value'] - before['value'] if before['value'] is not None and after['value'] is not None else None
+            if delta is None:
+                interpretation = 'Pre/post contrast not assessable on the observed support'
+            else:
+                entry['contrast_status'] = 'complete' if before['coverage'] == after['coverage'] == 1. else 'partial'
+                interpretation = ('event-relative descriptive contrast' if phase_order
+                                  else 'nominal alignment only; phase ordering not established')
+            entry.update(recording_id=run_id, metric=signal['metric'], unit=rows[0][1]['unit'],
                          direction=rows[0][1]['direction'], pre=before, post=after,
-                         delta=after['value']-before['value'] if after['value'] is not None and before['value'] is not None else None,
+                         delta=delta,
                          alignment_status='bounded' if uncertainty is not None else 'unknown',
                          combined_uncertainty_s=uncertainty, phases_separated_from_uncertain_anchor=phase_order,
-                         interpretation='event-relative descriptive contrast' if phase_order else 'nominal alignment only; phase ordering not established')
+                         interpretation=interpretation)
+            followup_status = None
             if 'threshold' in signal:
                 threshold = finite_number(signal['threshold'], 'threshold')
                 direction = signal.get('bad_direction')
                 hold = finite_number(signal.get('hold_s'), 'hold_s', positive=True)
                 if direction not in {'below', 'above'}:
                     raise ValueError('bad_direction must be below or above')
-                followup, gaps, right_censored = threshold_followup(rows, anchor, anchor+post[1])
+                horizon = anchor + post[1]
+                followup, gaps, right_censored = threshold_followup(rows, anchor, horizon)
+                followup_status = followup['status']
                 candidate, previous_end, onset = None, None, None
                 for index, row in rows:
-                    if row['end_s'] <= anchor or row['start_s'] >= anchor+post[1]:
+                    bounds = clipped_window(row, anchor, horizon, anchor)
+                    if bounds is None:
                         continue
-                    continuous = previous_end is not None and same_boundary(row['start_s'], previous_end)
+                    continuous = previous_end is not None and same_time(row['start_s'], previous_end)
                     if not continuous:
                         candidate = None
                     previous_end = row['end_s']
@@ -157,8 +191,9 @@ def analyze(request, data):
                     if candidate is None:
                         candidate = (index, row)
                     start = max(anchor, candidate[1]['start_s'])
-                    confirmed_end = min(row['end_s'], anchor+post[1])
-                    if confirmed_end-start >= hold-1e-9:
+                    confirmed_end = bounds[1]
+                    duration = confirmed_end - start
+                    if duration >= hold or same_time(duration, hold, max(abs(start), abs(confirmed_end))):
                         onset = {'window_index': candidate[0], 'window_start_s': candidate[1]['start_s'],
                                  'window_end_s': candidate[1]['end_s'], 'confirmed_at_s': confirmed_end}
                         break
@@ -168,21 +203,33 @@ def analyze(request, data):
                             'followup': followup, 'right_censored': right_censored,
                             'scope': 'First sustained threshold excursion in observed follow-up; not necessarily a response to the anchor.'}
                 prior = next((r for _, r in reversed(rows) if onset and r['start_s'] < onset['window_start_s']), None)
-                prior_bad = (prior is None or not same_boundary(prior['end_s'], onset['window_start_s'])
+                prior_bad = (prior is None or not same_time(prior['end_s'], onset['window_start_s'])
                              or prior['value'] is None or prior['coverage'] < 1
                              or (prior['value'] < threshold if direction == 'below' else prior['value'] > threshold))
                 onset_gaps = [gap for gap in gaps if not onset or gap[0] < onset['window_start_s']]
                 response['left_or_gap_censored'] = bool(prior_bad or onset_gaps)
                 response['timing_meaning'] = 'Threshold-bin timing only, not a measured physical response onset'
                 if onset and uncertainty is not None and not response['left_or_gap_censored']:
-                    response['lag_bounds_s'] = [onset['window_start_s']-anchor-uncertainty, onset['window_end_s']-anchor+uncertainty]
+                    lag_start, lag_end = [0. if same_time(onset[key], anchor) else onset[key] - anchor
+                                          for key in ('window_start_s', 'window_end_s')]
+                    response['lag_bounds_s'] = [lag_start - uncertainty, lag_end + uncertainty]
                     response['strictly_after_anchor'] = response['lag_bounds_s'][0] > 0 and not onset_gaps
                 else:
                     response['strictly_after_anchor'] = None
                 entry['response'] = response
+            if entry['contrast_status'] == 'complete' and followup_status in {None, 'complete'}:
+                entry['status'] = 'executed'
+            elif before['observed_s'] or after['observed_s'] or followup_status in {'partial', 'complete'}:
+                entry['status'] = 'partial'
+            else:
+                entry.update(status='unsupported', reason='No usable observations in the requested phases or follow-up')
             results.append(entry)
+    declared_units = len({e['unit_id'] for e in request['events']})
     return {'schema_version': 1, 'configuration': request, 'event_signal_results': results,
-            'n_independent_units': len({e['unit_id'] for e in request['events']}),
+            'n_independent_units': declared_units, 'n_declared_independent_units': declared_units,
+            'n_units_with_contrast': len({r['unit_id'] for r in results if r['contrast_status'] != 'not_assessable'}),
+            'n_units_with_threshold_followup': len({r['unit_id'] for r in results
+                                                   if r.get('response', {}).get('followup', {}).get('observed_s', 0) > 0}),
             'statistical_inference': 'not_computed; repeated events within a unit are dependent',
             'limitations': ['Clock transformations are upstream inputs, not fitted here.',
                             'Unknown timing error is never converted into a measured physical delay.',

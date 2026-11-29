@@ -49,6 +49,9 @@ def paired_fixture(scale=1.):
                                         'values': {'signal': exposure, 'outcome': (unit+exposure)*scale, 'context': unit}})
     request['analyses'][0]['design'] = {
         'type': 'randomized_paired', 'assignment_unit': 'independent_pair',
+        'assignment_model': 'independent_fair_pair_swaps',
+        'analysis_set': 'complete_prespecified',
+        'assigned_recording_ids': [f'r{unit}_{exposure}' for unit in range(3) for exposure in (0, 1)],
         **{k:'Synthetic randomized design' for k in ['assignment_evidence','estimand','population','time_horizon',
                                                     'carryover_assessment','interference_assessment','missingness_assessment']}}
     request['multiplicity'] = {'method': 'holm', 'rationale': 'Declared family', 'families': {'primary':['A']}}
@@ -159,6 +162,54 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(result['claim_type'], 'intervention_effect')
         self.assertEqual(result['p_value'], .25)
 
+    def test_incompatible_or_unverified_assignment_remains_descriptive(self):
+        assignments = [
+            (None, 'Legacy descriptive evidence lacks an assignment mechanism declaration'),
+            ('globally_balanced', 'Exactly one pair randomized to a treatment-first order across the cohort'),
+            ('unequal_probability', 'Independent orientations; treatment was placed first with probability .9'),
+        ]
+        for model, evidence in assignments:
+            with self.subTest(model=model):
+                request, data = paired_fixture()
+                design = request['analyses'][0]['design']
+                design['assignment_evidence'] = evidence
+                if model is None:
+                    del design['assignment_model']
+                else:
+                    design['assignment_model'] = model
+                report = causal(request, data)
+                analysis = report['analyses'][0]
+                result = analysis['result']
+                self.assertEqual(analysis['status'], 'partial')
+                self.assertEqual(result['summary']['equal_unit_mean'], 1)
+                self.assertEqual(result['claim_type'], 'association')
+                self.assertEqual(result['inference']['status'], 'not_identified')
+                self.assertIn('assignment_model', result['inference']['unresolved_fields'])
+                self.assertIsNone(result['p_value'])
+                self.assertEqual(report['multiplicity']['results'][0]['status'], 'not_tested')
+
+    def test_post_assignment_selection_blocks_exact_inference(self):
+        for problem in ('missing_assignment_roster', 'outcome_selected', 'dropped_recording', 'missing_outcome'):
+            with self.subTest(problem=problem):
+                request, data = paired_fixture()
+                design = request['analyses'][0]['design']
+                field = 'analysis_set'
+                if problem == 'missing_assignment_roster':
+                    del design['assigned_recording_ids']
+                    field = 'assigned_recording_ids'
+                elif problem == 'outcome_selected':
+                    design['analysis_set'] = 'outcome_selected'
+                elif problem == 'dropped_recording':
+                    data['records'] = [row for row in data['records'] if row['recording_id'] != 'r0_0']
+                    field = 'assigned_recording_ids'
+                else:
+                    data['records'][0]['values']['outcome'] = None
+                result = causal(request, data)['analyses'][0]['result']
+                self.assertEqual(result['summary']['equal_unit_mean'], 1)
+                self.assertEqual(result['claim_type'], 'association')
+                self.assertIn(field, result['inference']['unresolved_fields'])
+                self.assertIsNone(result['p_value'])
+
     def test_assessment_can_explain_why_a_risk_does_not_apply(self):
         for explanation in ('Not applicable: different devices in each pair received one condition each.',
                             '不適用：配對中的兩台設備各自只接受一種條件。'):
@@ -190,6 +241,24 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(r['claim_type'],'incremental_prediction');self.assertEqual(r['timing_interpretation'],'not_resolved')
         for entry in r['held_out_units']:self.assertNotIn(entry['unit_id'],entry['training_units'])
         for entry in r['recordings']:self.assertLess(max(entry['train_rows']),min(entry['test_rows'])-1)
+    def test_prediction_lineage_includes_lagged_feature_observations(self):
+        request, data = causal_fixture('lagged_prediction', units=2)
+        request['analyses'][0]['prediction'] = {'step_s': .2, 'lag_steps': 1, 'train_fraction': .6,
+                                               'gap_steps': 2, 'min_test_rows': 5}
+        for i, row in enumerate(data['records']):
+            row['values']['outcome'] += math.sin(i)
+        result = causal(request, data)['analyses'][0]['result']
+        first = result['recordings'][0]
+        self.assertEqual(first['train_feature_rows'], [row - 1 for row in first['train_rows']])
+        self.assertEqual(first['test_feature_rows'], [row - 1 for row in first['test_rows']])
+        used = set(first['train_rows'] + first['train_feature_rows'] + first['test_rows'] + first['test_feature_rows'])
+        self.assertEqual(first['excluded_or_gap_rows'], sorted(set(range(80)) - used))
+        held_out = result['held_out_units'][0]
+        self.assertEqual(held_out['training_recording_ids'], ['rec1'])
+        self.assertEqual(result['lagged_example_rows']['rec1']['target_rows'], list(range(81, 160)))
+        self.assertEqual(result['lagged_example_rows']['rec1']['feature_rows'], list(range(80, 159)))
+        self.assertEqual(held_out['recordings'][0]['test_feature_rows'], list(range(79)))
+
     def test_irregular_grid_is_not_silently_resampled(self):
         q,d=causal_fixture('lagged_prediction',units=1)
         q['analyses'][0]['prediction']={'step_s':.2,'lag_steps':1,'train_fraction':.6,'min_test_rows':5}
@@ -431,6 +500,8 @@ class EvidenceTests(unittest.TestCase):
         q['findings'] = [finding]
         request, data = paired_fixture()
         result = causal(request, data)
+        legacy = copy.deepcopy(result)
+        del legacy['analyses'][0]['result']['design']['assignment_model']
         for document, pointer, allowed in [
                 ({'inputs': [], 'options': {}}, '', False),
                 (12.5, '', True),
@@ -442,6 +513,7 @@ class EvidenceTests(unittest.TestCase):
                 (result, '/analyses/0/result/inference/assumptions_verified_by_software', False),
                 (result, '/analyses/0/result/pairs/0/unit_id', False),
                 (result, '/analyses/0/result/summary/uncertainty', False),
+                (legacy, '/analyses/0/result/p_value', False),
                 (result, '/analyses/0/result/pairs/0', True),
                 (result, '/analyses/0/result/pairs/0/difference', True),
                 (result, '/analyses/0/result/p_value', True)]:

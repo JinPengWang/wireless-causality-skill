@@ -28,9 +28,15 @@ def anchor(kind, identity):
 
 
 def reader_attribute(kind, identity):
-    if kind not in {'item', 'claim', 'figure', 'table', 'reading', 'section', 'section-field', 'evidence', 'claim-value'}:
+    if kind not in {'item', 'claim', 'figure', 'table', 'table-note', 'reading', 'section',
+                    'section-field', 'evidence', 'claim-value'}:
         raise ValueError('Unknown reader coverage marker')
     return ' data-reader-'+kind+'="'+html.escape(str(identity), quote=True)+'"'
+
+
+def table_caption(table, label):
+    caption = f"{label['table']} {table['number']}. {table['title']}"
+    return caption + (f" ({label['continued']})" if table['continued'] else '')
 
 
 def image_data(path):
@@ -119,9 +125,16 @@ class Writer:
         else:
             self.parts.append('**'+md(label)+':** '+md(text)+'\n')
 
-    def references(self, label, pairs):
+    def references(self, label, pairs, *, print_plain=False):
         if self.html:
-            links = ['<a href="'+html.escape(url, quote=True)+'">'+html.escape(text)+'</a>' for text, url in pairs]
+            css = ' class="screen-companion-link"' if print_plain else ''
+            links = []
+            for text, url in pairs:
+                escaped = html.escape(text)
+                link = '<a'+css+' href="'+html.escape(url, quote=True)+'">'+escaped+'</a>'
+                if print_plain:
+                    link += '<span class="print-companion-label">'+escaped+'</span>'
+                links.append(link)
             self.parts.append('<p class="meta">'+html.escape(label)+': '+' · '.join(links)+'</p>')
         else:
             self.parts.append(md(label)+': '+' · '.join('['+md(text)+']('+url+')' for text, url in pairs)+'\n')
@@ -146,7 +159,7 @@ class Writer:
         else:
             self.parts.append('!['+md(title)+']('+self.relative(path)+')\n\n'+md(title)+'\n')
 
-    def table(self, headers, rows, caption=None, *, identity=None):
+    def table(self, headers, rows, caption=None, *, identity=None, claim_links=True):
         headers = [' '.join(self.display_text(h).split()) for h in headers]
         def cell(c):
             if isinstance(c, dict):
@@ -156,14 +169,15 @@ class Writer:
         numeric = [bool(rows) and all(r[i].get('number') for r in rows) for i in range(len(headers))]
         if self.html:
             attr = reader_attribute('table', identity) if identity is not None else ''
-            self.parts.append('<div class="table-wrap'+(' small-table' if len(rows) <= 8 else ' large-table')+'"><table'+attr+'>')
+            table_class = 'table-wrap small-table' if len(rows) <= 8 else 'table-wrap'
+            self.parts.append('<div class="'+table_class+'"><table'+attr+'>')
             if caption:
                 self.parts.append('<caption>'+html.escape(self.display_text(caption))+'</caption>')
             self.parts.append('<thead><tr>'+''.join('<th scope="col"'+(' class="number"' if numeric[i] else '')+'>'+html.escape(h)+'</th>' for i, h in enumerate(headers))+'</tr></thead><tbody>')
             for row in rows:
                 self.parts.append('<tr>')
                 for c in row:
-                    ref = (' <a class="claim-ref" href="#'+anchor('claim', c['claim_id'])+'">['+html.escape(c['claim_id'])+']</a>') if c.get('claim_id') else ''
+                    ref = (' <a class="claim-ref" href="#'+anchor('claim', c['claim_id'])+'">['+html.escape(c['claim_id'])+']</a>') if claim_links and c.get('claim_id') else ''
                     value = html.escape(c['text']).replace('\n', '<br>')
                     if identity is not None and c.get('claim_id'):
                         value = '<span data-reader-cell="'+html.escape(c['claim_id'], quote=True)+'">'+value+'</span>'
@@ -175,17 +189,15 @@ class Writer:
                 self.paragraph(caption)
             self.parts += ['| '+' | '.join(md(h) for h in headers)+' |', '| '+' | '.join('---:' if n else '---' for n in numeric)+' |']
             for row in rows:
-                self.parts.append('| '+' | '.join(md(c['text']).replace('\n', '<br>')+(' ['+md(c['claim_id'])+'](#'+anchor('claim', c['claim_id'])+')' if c.get('claim_id') else '') for c in row)+' |')
+                self.parts.append('| '+' | '.join(md(c['text']).replace('\n', '<br>')+(' ['+md(c['claim_id'])+'](#'+anchor('claim', c['claim_id'])+')' if claim_links and c.get('claim_id') else '') for c in row)+' |')
             self.parts.append('')
 
-    def presentation_table(self, table, label, readings, tracked):
+    def presentation_table(self, table, label, readings, tracked, *, claim_links=True, track_note=False):
         identity = table['logical_id']
-        caption = label['table']+' '+str(table['number'])+'. '+table['title']
-        if table['continued']:
-            caption += ' ('+label['continued']+')'
         headers = [column['label']+(' ('+column['unit']+')' if column.get('unit') else '') for column in table['columns']]
-        self.table(headers, table['rows'], caption, identity=identity if tracked else None)
-        self.paragraph(table['note'], 'meta')
+        self.table(headers, table['rows'], table_caption(table, label), identity=identity if tracked else None,
+                   claim_links=claim_links)
+        self.paragraph(table['note'], 'meta', reader=('table-note', table['id']) if track_note else None)
         if tracked and table['last_part']:
             key = 'table:'+identity
             self.paragraph(readings[key], 'visual-reading', reader=('reading', key))

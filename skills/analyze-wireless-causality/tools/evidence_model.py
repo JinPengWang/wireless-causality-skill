@@ -6,6 +6,13 @@ from verify_claims import verify as verify_numeric_claims, select
 from review_records import validate_review_records
 
 STATUSES = {'candidate', 'supported_candidate', 'validated_mechanism', 'unresolved', 'refuted'}
+NONVALIDATING_RESULT_FIELDS = (
+    {'event_signal_results', 'configuration', 'statistical_inference'},
+    {'events', 'policy', 'coverage_policy'},
+    {'recordings', 'selection', 'time_basis', 'coverage_policy'},
+    {'summaries', 'comparisons', 'min_coverage', 'seed'},
+    {'windows', 'sources', 'window_s', 'limitations'},
+)
 
 
 def text_field(value, name):
@@ -44,7 +51,7 @@ def verify_locator(path, locator, cache=None):
 
 
 def specific_result(path, locator, cache):
-    """Check the location and, for bundled causal output, its executed analysis."""
+    """Check the location and the evidence class of bundled analysis outputs."""
     if path.suffix.lower() != '.json':
         return locator['type'] in {'line_range', 'table_rows', 'table_cell'}
     if locator['type'] != 'json_pointer':
@@ -54,6 +61,8 @@ def specific_result(path, locator, cache):
     if value is None or value == '' or (isinstance(value, (dict, list)) and (not pointer or not value)):
         return False
     document = cache[path]
+    if isinstance(document, dict) and any(fields <= document.keys() for fields in NONVALIDATING_RESULT_FIELDS):
+        return False
     bundled_fields = {'analyses', 'configuration', 'execution_summary', 'has_execution_failures',
                       'n_declared_independent_units', 'causal_truth_verified'}
     if (not isinstance(document, dict) or document.get('schema_version') != 1
@@ -69,6 +78,12 @@ def specific_result(path, locator, cache):
     # An association or prediction alone cannot serve as the validation result
     # for a scoped intervention or confirmed mechanism.
     if result.get('claim_type') != 'intervention_effect' or result.get('inference', {}).get('status') != 'executed':
+        return False
+    design = result.get('design', {})
+    if design.get('type') == 'randomized_paired' and (
+            design.get('assignment_model') != 'independent_fair_pair_swaps'
+            or design.get('analysis_set') != 'complete_prespecified'
+            or not design.get('assigned_recording_ids')):
         return False
     subpath = match[2]
     if subpath is None or subpath in {'pairs', 'summary'}:
@@ -259,7 +274,8 @@ def validate_v3(report, base, cache):
                              if (base / a['path']).resolve() == path}
                     if roles == {'configuration'} or not any(
                             specific_result(path, a['locator'], cache) for a in linked):
-                        raise ValueError('Scoped effect/validated mechanism needs a specific located result')
+                        raise ValueError('Scoped effect/validated mechanism needs a specific located result; '
+                                         'bundled descriptive results provide context only')
     if referenced != all_claims:
         raise ValueError('Every numerical claim must be linked to its supported report item')
     trace = report.get('provenance', {})

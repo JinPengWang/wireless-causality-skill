@@ -101,6 +101,12 @@ def grid_position(time_s, width):
     return float(nearest) if abs(position - nearest) <= max(1e-12, 8 * math.ulp(position)) else position
 
 
+def same_time(left, right, arithmetic_scale=0.):
+    """Allow rounding at the represented scale, without a fixed gap in seconds."""
+    tolerance = 4 * max(math.ulp(left), math.ulp(right), math.ulp(arithmetic_scale))
+    return math.isclose(left, right, rel_tol=0., abs_tol=tolerance)
+
+
 def require_keys(obj, required, allowed, context):
     if not isinstance(obj, dict):
         raise ValueError(context + ' must be an object')
@@ -129,6 +135,25 @@ def measurement_signature(row):
                 'ratio': 'pooled_observation_mean', 'event_mean': 'pooled_observation_mean',
                 'event_fraction': 'pooled_observation_mean'}
     return (families[kind] if identity else kind, row['unit'], identity.strip() if identity else definition.strip())
+
+
+def select_windows(windows, metric=None, direction=None, run_ids=None):
+    """Select exact reviewed identities; fail on a missing requested recording."""
+    if run_ids is not None:
+        if (not isinstance(run_ids, list) or not run_ids
+                or any(not known_identity(run_id) for run_id in run_ids)
+                or len(set(run_ids)) != len(run_ids)):
+            raise ValueError('run_ids must be a nonempty list of distinct recording identities')
+    wanted = set(run_ids or ())
+    selected = [r for r in windows if (metric is None or r['metric'] == metric)
+                and (direction is None or r['direction'] == direction)
+                and (not wanted or r['run_id'] in wanted)]
+    missing = wanted - {r['run_id'] for r in selected}
+    if missing:
+        raise ValueError('No selected metric/direction windows for recordings: ' + ', '.join(sorted(missing)))
+    if not selected:
+        raise ValueError('No windows match the requested selection')
+    return selected
 
 
 def validate_windows(windows):
@@ -187,7 +212,8 @@ def validate_windows(windows):
         result.append(row)
     for _, rows in series.values():
         rows.sort(key=lambda r: r['start_s'])
-        if any(b['start_s'] < a['end_s'] - 1e-9 for a, b in zip(rows, rows[1:])):
+        if any(b['start_s'] < a['end_s'] and not same_time(b['start_s'], a['end_s'])
+               for a, b in zip(rows, rows[1:])):
             raise ValueError('Overlapping normalized windows')
     return result
 
@@ -234,16 +260,25 @@ def table_rows(path, sheet=None, header_row=1, required_columns=()):
         finally:
             workbook.close()
     elif path.suffix.lower() in {'.csv', '.tsv'}:
+        delimiter = '\t' if path.suffix.lower() == '.tsv' else ','
         with path.open(encoding='utf-8-sig', newline='') as stream:
-            rows = csv.reader(stream, delimiter='\t' if path.suffix.lower() == '.tsv' else ',')
-            for _ in range(header_row - 1):
-                next(rows, None)
-            names = checked(next(rows, ()))
-            for rowno, row in enumerate(rows, header_row + 1):
-                if not row:
-                    continue
-                if len(row) != len(names):
-                    raise ValueError(f'Column count mismatch at row {rowno}')
-                yield rowno, dict(zip(names, row))
+            rows = csv.reader(stream, delimiter=delimiter, strict=True)
+            rowno = 1
+            try:
+                for rowno in range(1, header_row):
+                    next(rows, None)
+                rowno = header_row
+                names = checked(next(rows, ()))
+                rowno += 1
+                for row in rows:
+                    if row:
+                        if len(row) != len(names):
+                            raise ValueError(f'Column count mismatch at row {rowno}')
+                        yield rowno, dict(zip(names, row))
+                    rowno += 1
+            except csv.Error as exc:
+                format_name = path.suffix[1:].upper()
+                raise ValueError(f'Malformed {format_name} {path.name} at record {rowno} '
+                                 f'(through physical line {rows.line_num}): {exc}') from exc
     else:
         raise ValueError('Supported tables: .xlsx, .csv, .tsv; add a tested reader for other formats')

@@ -74,6 +74,10 @@ class PlotResultTests(unittest.TestCase):
         self.assertEqual(figure['support']['reference_cohort']['matched_runs'], 3)
         self.assertEqual(panels['pairs']['zero_reference'], 0)
         self.assertEqual(panels['pairs']['rows'][0]['ci95'], payload['comparisons'][0]['ci95'])
+        overview = panels['pairs']['rows']
+        self.assertEqual([row.get('incomplete_observation', False) for row in overview], [True, True, False])
+        self.assertIn('1/3', overview[0]['note'])
+        self.assertIn('1/2', overview[1]['note'])
         condition = panels['conditions']['rows']
         self.assertEqual({r['value'] for r in condition if r['value'] is not None}, {-2, 1, 5})
         self.assertTrue(any(r.get('incomplete_observation') for r in condition))

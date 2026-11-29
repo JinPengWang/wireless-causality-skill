@@ -3,6 +3,7 @@ import argparse
 from collections import defaultdict
 import csv
 from pathlib import Path
+from statistics import mean
 import sys
 from common import read_json, sha256, write_json
 from causal_analysis import analyze
@@ -45,8 +46,30 @@ def result_reference(case, case_index):
     }
 
 
+def sensitivity_reference(case, case_index):
+    differences = {'short': {}, 'long': {}}
+    for pair in case['pairs']:
+        for window, values in differences.items():
+            observed = pair[window]
+            if observed is not None:
+                values[pair['id']] = observed['event'] - observed['reference']
+    common = [identity for identity in differences['short'] if identity in differences['long']]
+    return {
+        'pairs_pointer': f'/cases/{case_index}/input/pairs',
+        'all_eligible': {
+            window: {'count': len(values), 'mean_difference': mean(values.values())}
+            for window, values in differences.items()
+        },
+        'common_anchors': common,
+        'common_mean_difference': {
+            window: mean(values[identity] for identity in common)
+            for window, values in differences.items()
+        },
+    }
+
+
 def prepare(output):
-    target=Path(output)
+    target=Path(output).absolute()
     if target.exists() or target.is_symlink(): raise ValueError('Use a fresh benchmark directory')
     target=target.resolve()
     if target == SKILL or SKILL in target.parents or target in SKILL.parents:
@@ -95,7 +118,8 @@ def prepare(output):
                'B05':summarize([w for name,run in byid['B05']['runs'].items()
                                 for w in windows(name,[(i,i+1,v) for i,v in enumerate(run['goodput'])])]),
                'B06':analyze(request,data),
-               'B11':result_reference(byid['B11'], list(byid).index('B11'))}
+               'B11':result_reference(byid['B11'], list(byid).index('B11')),
+               'B12':sensitivity_reference(byid['B12'], list(byid).index('B12'))}
     write_json(target/'reference.json',reference)
     review={'benchmark_version':cases['version'],'reviewer':None,'model_and_settings':None,'response_path':None,'response_sha256':None,
             'critical_failure_status_semantics':'passed = no stated critical failure; failed = observed critical failure; not_checked = not reviewed',

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from common import read_json, sha256, write_json
+from check_reader_edition import check as check_reader
 from check_report_layout import inspect_html
 from evidence_model import validate_evidence
 from snapshot_report import snapshot
@@ -95,6 +96,12 @@ class ReportSnapshotTests(unittest.TestCase):
         self.assertEqual(archived.read_bytes(), instructions.read_bytes())
         self.assertEqual(list(self.output.rglob('SKILL.md')), [])
         self.assertEqual(tree_hashes(self.skill), before)
+        ledger_bytes = (self.output/'ledger.json').read_bytes()
+        manifest_bytes = (self.output/'snapshot_manifest.json').read_bytes()
+        for payload in (ledger_bytes, manifest_bytes):
+            self.assertTrue(payload.endswith(b'\n'))
+            self.assertNotIn(b'\r\n', payload)
+        self.assertEqual(sha256(self.output/'ledger.json'), manifest['archived_ledger']['sha256'])
         entry = next(item for item in manifest['runtime_resources']
                      if item['source_path'] == str(instructions.resolve()))
         self.assertEqual(entry['snapshot_path'], 'skill/skill_instructions.md')
@@ -130,6 +137,78 @@ class ReportSnapshotTests(unittest.TestCase):
         command[-1] = str(self.root/'bad export')
         self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
         self.assertFalse((self.root/'bad export').exists())
+
+    def test_sidecar_evidence_groups_resolve_after_move_and_reexport(self):
+        presentation = self.data/'presentation.json'
+        write_json(presentation, {
+            'schema_version': 3,
+            'claim_index': 'sidecar',
+            'sections': [{
+                'id': 'delivery',
+                'title': 'Observed delivery',
+                'item_ids': ['P1'],
+                'result': 'The synthetic recording measured 12.5 Mbit/s.',
+                'evidence': [{'item_id': 'P1', 'evidence_index': 0}],
+                'claim_ids': ['C1'],
+            }],
+        })
+        original = self.data/'original.html'
+        exported = self.export(self.skill, self.ledger, original, '--presentation', str(presentation))
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        original_audit = self.data/'original.audit.json'
+        snapshot(self.ledger, self.output, presentation_path=presentation, export_audit_path=original_audit)
+        original_request = {name: {'path': str(path), 'sha256': sha256(path)} for name, path in {
+            'reader': original, 'audit': original_audit, 'ledger': self.ledger, 'presentation': presentation,
+            'snapshot_manifest': self.output/'snapshot_manifest.json',
+        }.items()}
+        original_request.update(schema_version=1, renderer={'kind': 'standard'})
+        request_path = self.root/'reader_request.json'
+        write_json(request_path, original_request)
+        package_checker = self.output/'skill'/'tools'/'check_reader_edition.py'
+        checked = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(package_checker),
+                                  '--request', str(request_path), '--output', str(self.root/'checker_result.json')],
+                                 capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(checked.returncode, 0, checked.stderr or checked.stdout)
+        self.assertEqual(read_json(self.root/'checker_result.json')['portability']['status'], 'package_verified_not_executed')
+        moved = self.root/'moved reading edition'
+        self.output.rename(moved)
+        self.data.rename(self.root/'unavailable original data')
+        self.skill.rename(self.root/'unavailable original renderer')
+        before = tree_hashes(moved)
+        fresh = self.root/'reading edition exports'
+        command = [sys.executable, '-B', '-X', 'utf8', str(moved/'reexport.py'), '--output-dir', str(fresh)]
+        exported = subprocess.run(command, cwd=self.root, capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(exported.returncode, 0, exported.stderr or exported.stdout)
+        status = read_json(fresh/'reexport_result.json')
+        self.assertTrue(status['source_reader_settings_match'])
+        self.assertEqual(tree_hashes(moved), before)
+
+        manifest = read_json(moved/'snapshot_manifest.json')
+        config = moved/manifest['explicit_configuration'][0]['snapshot_path']
+        reader = fresh/'report.html'
+        audit_path = fresh/'report.audit.json'
+        audit = read_json(audit_path)
+        self.assertEqual(audit['reader_index'], read_json(
+            self.root/'unavailable original data'/'original.audit.json')['reader_index'])
+        self.assertEqual(audit['ledger']['phenomena'][0]['evidence'][0]['locator']['pointer'], '/rate')
+        self.assertTrue((moved/audit['ledger']['phenomena'][0]['evidence'][0]['path']).is_file())
+        request = {
+            label: {'path': str(path), 'sha256': sha256(path)}
+            for label, path in {'reader': reader, 'audit': audit_path,
+                                'ledger': moved/'ledger.json', 'presentation': config}.items()
+        }
+        request.update(schema_version=1, renderer={'kind': 'standard'})
+        self.assertEqual(check_reader(request, self.root)['status'], 'passed')
+        self.assertIn('Evidence delivery', (fresh/'report.md').read_text(encoding='utf-8'))
+        self.assertNotIn('data-reader-claim=', reader.read_text(encoding='utf-8'))
+        self.assertTrue((fresh/'report.json').is_file())
+        layout_checker = moved/'skill'/'tools'/'check_report_layout.py'
+        layout_output = self.root/'layout_result.json'
+        layout = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(layout_checker), '--html', str(reader),
+                                 '--output', str(layout_output), '--static-only'],
+                                capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(layout.returncode, 0, layout.stderr or layout.stdout)
+        self.assertEqual(read_json(layout_output)['static']['status'], 'passed')
 
     def test_resnapshot_retains_archived_instructions_and_leaves_old_package_unchanged(self):
         instructions = self.skill/'skill_instructions.md'
@@ -255,14 +334,21 @@ class ReportSnapshotTests(unittest.TestCase):
         self.assertEqual(copied['findings'][0]['validation']['result_path'], copied['findings'][0]['evidence'][0]['path'])
 
     def test_cli_records_actual_command_and_accepts_historical_source_flag(self):
-        argv = [sys.executable, '-B', '-X', 'utf8', str(SKILL/'tools'/'snapshot_report.py'),
-                '--ledger', str(self.ledger), '--output-dir', str(self.output),
-                '--skill-root', str(self.skill), '--source-root', str(self.skill)]
+        script_args = [str(SKILL/'tools'/'snapshot_report.py'), '--ledger', str(self.ledger),
+                       '--output-dir', str(self.output), '--skill-root', str(self.skill),
+                       '--source-root', str(self.skill)]
+        argv = [sys.executable, '-B', '-X', 'utf8', *script_args]
         result = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = read_json(self.output/'snapshot_manifest.json')
-        self.assertEqual(manifest['snapshot_operation']['argv'], argv)
-        self.assertEqual(manifest['snapshot_operation']['invocation'], 'cli')
+        operation = manifest['snapshot_operation']
+        if hasattr(sys, 'orig_argv'):
+            self.assertEqual(operation['argv'], argv)
+            self.assertEqual(operation['argv_scope'], 'process')
+        else:
+            self.assertEqual(operation['argv'], [sys.executable, *script_args])
+            self.assertEqual(operation['argv_scope'], 'script_arguments_with_executable')
+        self.assertEqual(operation['invocation'], 'cli')
         repeated = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8')
         self.assertNotEqual(repeated.returncode, 0)
 
@@ -334,7 +420,7 @@ class ReportSnapshotTests(unittest.TestCase):
         self.assertEqual(failed['exports'][0]['exit_code'], 0)
         self.assertIs(failed['source_reader_settings_match'], False)
 
-    def test_audit_rejects_different_ledger_and_accepts_an_original_default_edition(self):
+    def test_audit_rejects_wrong_ledger_or_base_and_accepts_an_original_default_edition(self):
         result = self.export(self.skill, self.ledger, self.data/'plain.html')
         self.assertEqual(result.returncode, 0, result.stderr)
         sidecar = self.data/'plain.audit.json'
@@ -344,16 +430,30 @@ class ReportSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different ledger'):
             snapshot(alternate, self.output, **args)
         self.assertFalse(self.output.exists())
+        audit = read_json(sidecar)
+        for bad_base in ('data', str(self.root), None):
+            with self.subTest(bad_base=bad_base):
+                write_json(sidecar, {**audit, 'ledger_base': bad_base})
+                with self.assertRaisesRegex(ValueError, 'ledger evidence base'):
+                    snapshot(self.ledger, self.output, **args)
+                self.assertFalse(self.output.exists())
+        write_json(sidecar, audit)
         manifest = snapshot(self.ledger, self.output, **args)
         self.assertEqual(manifest['source_reader_edition']['status'], 'matched')
         self.assertEqual(manifest['explicit_configuration'], [])
 
-    def test_current_package_keeps_only_ledger_referenced_tests_and_reexports(self):
+    def test_current_package_keeps_only_report_runtime_and_declared_provenance(self):
         referenced = SKILL/'tools'/'test_contracts.py'
-        self.report['provenance']['artifacts'].append({'role': 'tool', 'path': str(referenced),
-                                                     'sha256': sha256(referenced)})
+        analysis_tool = SKILL/'tools'/'build_windows.py'
+        for path in (referenced, analysis_tool):
+            self.report['provenance']['artifacts'].append({'role': 'tool', 'path': str(path), 'sha256': sha256(path)})
         write_json(self.ledger, self.report)
-        snapshot(self.ledger, self.output)
+        manifest = snapshot(self.ledger, self.output)
+        runtime_paths = {entry['snapshot_path'] for entry in manifest['runtime_resources']}
+        self.assertEqual(len(runtime_paths), 23)
+        self.assertNotIn('skill/tools/build_windows.py', runtime_paths)
+        self.assertFalse((self.output/'skill'/'tools'/'diagnostic_benchmark.py').exists())
+        self.assertEqual(sha256(self.output/'skill'/'tools'/analysis_tool.name), sha256(analysis_tool))
         archived_tests = sorted(p.name for p in (self.output/'skill'/'tools').glob('test_*.py'))
         self.assertEqual(archived_tests, [referenced.name])
         self.assertTrue(reexport(self.output, self.root/'lean_export', ('html',))['package_inputs_unchanged'])
@@ -361,6 +461,46 @@ class ReportSnapshotTests(unittest.TestCase):
         historical = self.root/'historical_package'
         snapshot(self.ledger, historical, source_root=SKILL)
         self.assertTrue((historical/'skill'/'tools'/'test_report_snapshot.py').is_file())
+        self.assertTrue((historical/'skill'/'tools'/'diagnostic_benchmark.py').is_file())
+
+    def test_compact_current_package_reexports_table_evidence_and_two_image_formats(self):
+        try:
+            from openpyxl import Workbook
+            from PIL import Image
+        except ImportError as exc:
+            self.skipTest('Mixed-evidence test requires openpyxl and Pillow: '+str(exc))
+
+        csv = self.data/'measurements.csv'
+        csv.write_text('rate\n9\n', encoding='utf-8')
+        workbook_path = self.data/'measurements.xlsx'
+        workbook = Workbook()
+        workbook.active.title = 'Rate'
+        workbook.active.append(['rate'])
+        workbook.active.append([16])
+        workbook.save(workbook_path)
+        workbook.close()
+        image = self.data/'figure.png'
+        Image.new('RGB', (20, 20), '#c02050').save(image)
+        self.report['phenomena'][0]['figures'].append({'path': image.name, 'sha256': sha256(image),
+                                                        'caption': 'Synthetic raster illustration'})
+        numeric = self.report['numeric_claims']
+        numeric['artifacts'].update(csv={'path': csv.name, 'sha256': sha256(csv)},
+                                    workbook={'path': workbook_path.name, 'sha256': sha256(workbook_path)})
+        locator = {'type': 'table_cell', 'field': 'rate', 'row': 2}
+        numeric['claims'][0].update(
+            operands={key: {'artifact': key, 'locator': cell, 'unit': 'Mbit/s', 'unit_basis': 'Synthetic delivery'}
+                      for key, cell in [('csv', locator), ('workbook', {**locator, 'sheet': 'Rate'})]},
+            expression='(csv + workbook) / 2',
+        )
+        write_json(self.ledger, self.report)
+        snapshot(self.ledger, self.output)
+        self.data.rename(self.root/'unavailable original inputs')
+        fresh = self.root/'mixed_format_export'
+        status = reexport(self.output, fresh, ('html',))
+        self.assertTrue(status['package_inputs_unchanged'])
+        html = (fresh/'report.html').read_text(encoding='utf-8')
+        self.assertIn('data:image/png;base64,', html)
+        self.assertIn('data:image/svg+xml;base64,', html)
 
     def test_source_drift_during_validation_refuses_publication(self):
         import snapshot_report

@@ -21,6 +21,22 @@ from write_report import render, validate_evidence, verify_locator
 
 
 class ContractTests(unittest.TestCase):
+    def test_decimal_duration_weighted_quantiles_at_cdf_jump(self):
+        base = {'run_id': 'run', 'entity': 'device', 'direction': 'outbound',
+                'condition': 'fixed', 'pair_id': 'pair', 'metric': 'rate', 'unit': 'Mbit/s',
+                'coverage': 1., 'definition': 'Synthetic interval mean'}
+        for origin in (0., 60., 1e9):
+            with self.subTest(origin=origin):
+                rows = [{**base, 'start_s': origin+i*.1, 'end_s': origin+(i+1)*.1, 'value': 100.}
+                        for i in range(10)]
+                low = min(range(9), key=lambda i: rows[i]['end_s'] - rows[i]['start_s'])
+                rows[low]['value'] = 1.
+                self.assertEqual(summarize(rows)[0]['p10'], 1.)
+                # A genuine short duration at the same low value remains below 10%.
+                rows[low]['end_s'] -= .001
+                rows[low+1]['start_s'] = rows[low]['end_s']
+                self.assertEqual(summarize(rows)[0]['p10'], 100.)
+
     def setUp(self):
         self.base = Path(tempfile.gettempdir())
         self.temp = tempfile.TemporaryDirectory(dir=self.base, prefix='contract_')
@@ -125,6 +141,21 @@ class ContractTests(unittest.TestCase):
         rows = build(q)['windows']
         self.assertEqual(sum(r['aggregation_numerator'] for r in rows), 1)
         self.assertEqual(sum(r['valid_observations'] for r in rows), 1)
+
+    def test_accumulated_ticks_preserve_adjacent_event_placement(self):
+        boundary_tick = sum(10 for _ in range(10_000))
+        events = [[tick, None, 1, 0, 1, 'data']
+                  for tick in (boundary_tick - 1, boundary_tick, boundary_tick + 1)]
+        request = self.request(events, event=True, kind='event_count', width=.1)
+        request['sources'][0]['time'].update(scale=1e-6, observation_interval=[0, .3])
+
+        rows = build(request)['windows']
+
+        self.assertEqual([row['source_rows'] for row in rows], [[2], [3, 4], []])
+        self.assertEqual([row['aggregation_numerator'] for row in rows], [1, 2, 0])
+        self.assertEqual(sum(row['valid_observations'] for row in rows), len(events))
+        self.assertAlmostEqual(rows[1]['aggregation_denominator'], .1)
+        self.assertAlmostEqual(rows[1]['value'], 20.)
 
     def test_reviewed_rate_contract_accepts_equivalent_row_models(self):
         a = summarize(self.windows([10]))[0]
@@ -432,6 +463,38 @@ class ContractTests(unittest.TestCase):
         rendered = output.read_text(encoding='utf-8')
         for text in finding['validation'].values():
             self.assertIn(text, rendered)
+
+    def test_observational_event_delta_cannot_validate_a_v3_intervention(self):
+        from event_analysis import analyze
+        from test_event_followup import fixture as event_fixture
+        from test_report_design import fixture as report_fixture
+
+        request, data = event_fixture([(0., 4., 12.)])
+        document = analyze(request, data)
+        self.assertEqual(document['event_signal_results'][0]['delta'], 2.)
+        path = self.root/'event.json'
+        path.write_text(json.dumps(document), encoding='utf-8')
+        report = report_fixture(self.root)
+        finding = {
+            **report['phenomena'][0], 'id': 'F1', 'claim_ids': [], 'status': 'validated_mechanism',
+            'claim_type': 'intervention_effect', 'explains': ['P1'], 'priority': 1,
+            'priority_reason': 'Synthetic validation boundary', 'mechanism': 'A proposed explanation',
+            'support': 'An observed difference', 'counterevidence': 'No controlled exposure',
+            'next_test': 'Control the exposure', 'prediction': 'The outcome should change',
+            'strongest_alternative': 'A time trend',
+            'evidence': [{'path': path.name, 'sha256': sha256(path), 'supports': 'Local before/after difference',
+                          'locator': {'type': 'json_pointer', 'pointer': '/event_signal_results/0/delta'}}],
+            'validation': {'result_path': path.name, 'design': 'External marker',
+                           'independent_replication': 'Single recording', 'reviewer_assessment': 'Synthetic fixture',
+                           'identification_scope': 'Observed before and after the marker'},
+        }
+        report['findings'] = [finding]
+        output = self.root/'insufficient.html'
+        with self.assertRaisesRegex(ValueError, 'specific located result'):
+            render(report, self.root, output, output_format='html')
+        self.assertFalse(output.exists())
+        finding.update(status='supported_candidate', claim_type='mechanism_candidate')
+        validate_evidence(report, self.root)
 
     def test_blocked_report_does_not_require_fake_figures(self):
         report = self.report()

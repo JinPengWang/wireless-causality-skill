@@ -4,8 +4,10 @@ Automatic structural/overflow checks never certify visual quality or causal trut
 Browser operations require an existing Chromium executable and optional websocket-client.
 """
 import argparse
+import hashlib
 import importlib.metadata
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -46,18 +48,40 @@ class Structure(HTMLParser):
             self.errors.append('Active or external resource element: '+tag)
 
 
-def local_path(link, parent):
+def local_path(link, parent, *, follow_symlinks=True):
     url = urlsplit(link)
     if url.scheme == 'file' and url.netloc in {'', 'localhost'}:
-        return Path(url2pathname(url.path)).resolve()
-    if url.scheme or url.netloc:
+        path = Path(url2pathname(url.path))
+    elif url.scheme or url.netloc:
         raise ValueError('Expected a local file reference')
-    return (Path(parent)/unquote(url.path)).resolve()
+    else:
+        path = Path(parent)/unquote(url.path)
+    if follow_symlinks:
+        return path.resolve()
+    # Windows file I/O counts redundant parent segments toward the path length.
+    # Collapse them lexically while keeping links available for revalidation.
+    return Path(os.path.abspath(path)) if os.name == 'nt' else path.absolute()
 
 
-def inspect_html(source):
+def available_digest(path):
+    try:
+        return sha256(path) if path.is_file() else None
+    except OSError:
+        return None
+
+
+def inspect_html(source, *, input_hashes=None):
     source = Path(source).resolve()
-    text = source.read_text(encoding='utf-8-sig')
+    payload = source.read_bytes()
+    text = payload.decode('utf-8-sig')
+    observed = {} if input_hashes is None else input_hashes
+    observed[source] = hashlib.sha256(payload).hexdigest()
+
+    def observe(path):
+        if path not in observed:
+            observed[path] = available_digest(path)
+        return observed[path]
+
     parser = Structure()
     parser.feed(text)
     errors, warnings, protected = list(parser.errors), [], [source]
@@ -74,9 +98,10 @@ def inspect_html(source):
             if url.scheme not in {'', 'file'} or url.netloc not in {'', 'localhost'}:
                 errors.append('Protected artifact must be local')
                 continue
-            path = local_path(item['path'], source.parent)
+            path = local_path(item['path'], source.parent, follow_symlinks=False)
             protected.append(path)
-            if not path.is_file() or sha256(path) != item['sha256']:
+            digest = observe(path)
+            if digest is None or digest != item['sha256']:
                 errors.append('Protected artifact is missing or changed: '+item['path'])
     if len(set(parser.ids)) != len(parser.ids):
         errors.append('Duplicate HTML ids')
@@ -87,9 +112,9 @@ def inspect_html(source):
         if url.scheme not in {'', 'file'} or url.netloc not in {'', 'localhost'}:
             errors.append('Expected local evidence or internal navigation link: '+link)
         elif url.path:
-            path = local_path(link, source.parent)
+            path = local_path(link, source.parent, follow_symlinks=False)
             protected.append(path)
-            if not path.is_file():
+            if observe(path) is None:
                 errors.append('Broken artifact link: '+link)
         elif url.fragment not in parser.ids:
             errors.append('Broken internal anchor: '+link)
@@ -119,19 +144,46 @@ def find_browser(explicit=None):
     return next((str(Path(p).resolve()) for p in candidates if p and Path(p).is_file()), None)
 
 
-def check(source, output, preview_dir=None, pdf=None, browser=None, use_browser=True, work_dir=None):
-    source, output = Path(source).resolve(), Path(output).resolve()
-    initial = sha256(source)
-    structure, protected, text = inspect_html(source)
+def copy_rendered_artifact(capture, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with capture.open('rb') as rendered:
+        destination = path.open('xb')
+        try:
+            with destination:
+                shutil.copyfileobj(rendered, destination)
+            return sha256(path)
+        except Exception as exc:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                raise RuntimeError(f'{exc}. Could not remove incomplete artifact: {cleanup_error}') from exc
+            raise
+
+
+def check(source, output, preview_dir=None, pdf=None, browser=None, use_browser=True, work_dir=None, companions=()):
+    source, output = Path(source).resolve(), Path(output).absolute().resolve()
+    preview_dir = Path(preview_dir).absolute().resolve() if preview_dir else None
+    pdf = Path(pdf).absolute().resolve() if pdf else None
+    layout_hashes = {}
+    structure, protected, _ = inspect_html(source, input_hashes=layout_hashes)
+    initial = layout_hashes[source]
+    companion_hashes = {}
+    for path in dict.fromkeys(Path(path).absolute() for path in companions):
+        digest = layout_hashes[path] if path in layout_hashes else available_digest(path)
+        if digest is None:
+            raise ValueError('Companion artifact is missing or is not a file: '+str(path))
+        companion_hashes[path] = digest
+    protected += list(companion_hashes)
+    initial_hashes = {**layout_hashes, **companion_hashes}
     ensure_output_safe(output, protected, '.json')
     if output.exists():
         raise ValueError('Use a fresh layout-check output path; existing files are not overwritten')
     artifacts = []
     if preview_dir:
         for name in ['desktop.png', 'mobile.png']:
-            artifacts.append(Path(preview_dir).resolve()/name)
+            artifacts.append(preview_dir/name)
     if pdf:
-        artifacts.append(Path(pdf).resolve())
+        artifacts.append(pdf)
         ensure_output_safe(pdf, protected+[output], '.pdf')
     for path in artifacts:
         ensure_output_safe(path, protected+[output]+[p for p in artifacts if p != path])
@@ -141,7 +193,9 @@ def check(source, output, preview_dir=None, pdf=None, browser=None, use_browser=
               'browser': {'status': 'not_checked', 'reason': 'Browser execution not requested'},
               'pdf': {'status': 'not_requested'}, 'visual_review': {'status': 'not_checked',
               'reason': 'Inspect actual previews and PDF pages; automatic checks do not assess aesthetics, glyph coverage or meaning'},
-              'commands': [], 'artifacts': []}
+              'commands': [], 'artifacts': [], 'companions': []}
+    if structure['errors'] and use_browser:
+        result['browser']['reason'] = 'HTML structural checks failed'
     try:
         dependency_version = importlib.metadata.version('websocket-client')
     except importlib.metadata.PackageNotFoundError:
@@ -149,6 +203,8 @@ def check(source, output, preview_dir=None, pdf=None, browser=None, use_browser=
     result['checker_provenance'] = {'websocket_client': dependency_version,
                                     'tool_sha256': sha256(__file__),
                                     'browser_transport_sha256': sha256(Path(__file__).with_name('browser_render.py'))}
+    temporary = None
+    pdf_capture = None
     if not structure['errors'] and use_browser:
         try:
             from browser_render import Chromium
@@ -157,43 +213,87 @@ def check(source, output, preview_dir=None, pdf=None, browser=None, use_browser=
                 raise ImportError('No existing Chromium browser was found')
             output.parent.mkdir(parents=True, exist_ok=True)
             screens = []
-            with tempfile.TemporaryDirectory(prefix='wireless_report_', dir=work_dir or output.parent, ignore_cleanup_errors=True) as temporary:
-                directory = Path(temporary)
-                with Chromium(executable, directory, result['commands']) as session:
-                    for name, width in [('desktop', 1280), ('mobile', 390)]:
-                        record = session.load(source, width)
-                        screens.append(record)
-                        if preview_dir:
-                            capture = directory/(name+'.png')
-                            session.screenshot(capture)
-                            destination = Path(preview_dir).resolve()/capture.name
-                            destination.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copyfile(capture, destination)
-                            result['artifacts'].append({'path': str(destination), 'sha256': sha256(destination), 'scope': 'first viewport only'})
-                    failed = any(s['page_overflow'] or s['overflow'] or s['failed_images'] or not s['fonts_ready'] or not s['viewport_matches'] for s in screens)
-                    result['browser'] = {'status': 'failed' if failed else 'passed', 'screens': screens,
-                                         'scope': 'Exact-viewport DOM horizontal overflow, image decode and font-loading checks only'}
-                    if pdf:
+            temporary = tempfile.TemporaryDirectory(prefix='wireless_report_', dir=work_dir or output.parent)
+            directory = Path(temporary.name)
+            with Chromium(executable, directory, result['commands']) as session:
+                for name, width in [('desktop', 1280), ('mobile', 390)]:
+                    record = session.load(source, width)
+                    screens.append(record)
+                    if preview_dir:
+                        capture = directory/(name+'.png')
+                        session.screenshot(capture)
+                        destination = preview_dir/capture.name
+                        digest = copy_rendered_artifact(capture, destination)
+                        result['artifacts'].append({'path': str(destination), 'sha256': digest, 'scope': 'first viewport only'})
+                failed = any(s['page_overflow'] or s['overflow'] or s['failed_images'] or not s['fonts_ready'] or not s['viewport_matches'] for s in screens)
+                result['browser'] = {'status': 'failed' if failed else 'passed', 'screens': screens,
+                                     'scope': 'Exact-viewport DOM horizontal overflow, image decode and font-loading checks only'}
+                if pdf:
+                    try:
                         capture = directory/'print.pdf'
                         session.load(source, 1280)
                         session.pdf(capture)
-                        Path(pdf).parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(capture, pdf)
-                        result['pdf'] = {'status': 'exported', 'path': str(Path(pdf).resolve()), 'sha256': sha256(pdf),
-                                         'pagination_review': 'not_checked'}
+                        pdf_capture = capture
+                    except Exception as exc:
+                        result['pdf'] = {'status': 'failed', 'reason': type(exc).__name__+': '+str(exc)}
         except ImportError as exc:
-            result['browser'] = {'status': 'unsupported', 'reason': str(exc)}
-            if pdf:
+            result['browser'].update(status='unsupported', reason=str(exc))
+            if pdf and pdf_capture is None and result['pdf']['status'] == 'not_requested':
                 result['pdf'] = {'status': 'unsupported', 'reason': str(exc)}
         except Exception as exc:
-            result['browser'] = {'status': 'failed', 'reason': type(exc).__name__+': '+str(exc)}
-            if pdf:
+            result['browser'].update(status='failed', reason=type(exc).__name__+': '+str(exc))
+            if pdf and pdf_capture is None and result['pdf']['status'] == 'not_requested':
                 result['pdf'] = {'status': 'failed', 'reason': 'Browser rendering failed'}
     elif pdf:
         result['pdf'] = {'status': 'not_checked', 'reason': 'Static checks failed or browser execution was disabled'}
-    if sha256(source) != initial:
-        result['static']['errors'].append('HTML changed during layout checks')
-    failed = bool(result['static']['errors']) or result['browser']['status'] == 'failed' or result['pdf']['status'] == 'failed'
+    final_hashes = {path: available_digest(path) for path in initial_hashes}
+    changed = [path for path, before in initial_hashes.items() if final_hashes[path] != before]
+    pdf_digest = None
+    try:
+        if pdf_capture and changed:
+            result['pdf'] = {'status': 'failed', 'reason': 'Protected inputs changed; staged PDF was not published'}
+        elif pdf_capture:
+            try:
+                pdf_digest = copy_rendered_artifact(pdf_capture, pdf)
+            except Exception as exc:
+                result['pdf'] = {'status': 'failed', 'reason': type(exc).__name__+': '+str(exc)}
+    finally:
+        if temporary is not None:
+            try:
+                temporary.cleanup()
+            except OSError as exc:
+                result['static']['warnings'].append('Could not fully remove the temporary browser directory: '+str(exc))
+    if pdf_digest is not None:
+        final_hashes = {path: available_digest(path) for path in initial_hashes}
+        changed = [path for path, before in initial_hashes.items() if final_hashes[path] != before]
+        if changed:
+            result['pdf'] = {'status': 'failed', 'reason': 'Protected inputs changed during PDF publication'}
+            if available_digest(pdf) == pdf_digest:
+                try:
+                    pdf.unlink(missing_ok=True)
+                except OSError as exc:
+                    result['pdf']['cleanup_error'] = str(exc)
+        else:
+            result['pdf'] = {'status': 'exported', 'path': str(pdf), 'sha256': pdf_digest,
+                             'source_html_sha256': initial, 'pagination_review': 'not_checked'}
+    for path in changed:
+        if path in layout_hashes:
+            result['static']['errors'].append('Protected input changed or became unreadable during layout checks: '+str(path))
+    result['input_integrity'] = {'status': 'failed' if changed else 'unchanged',
+                                 'changed_paths': [str(path) for path in changed]}
+    result['static']['status'] = 'failed' if result['static']['errors'] else 'passed'
+    for path, before in companion_hashes.items():
+        after = final_hashes[path]
+        if after is None:
+            record = {'path': str(path), 'sha256': None, 'status': 'unreadable', 'initial_sha256': before,
+                      'reason': 'Companion could not be read after layout checks'}
+        else:
+            record = {'path': str(path), 'sha256': after, 'status': 'unchanged' if after == before else 'changed'}
+            if after != before:
+                record['initial_sha256'] = before
+        result['companions'].append(record)
+    failed = (result['static']['status'] == 'failed' or result['browser']['status'] == 'failed'
+              or result['pdf']['status'] == 'failed' or bool(changed))
     result['automatic_status'] = 'failed' if failed else ('passed' if result['browser']['status'] == 'passed' else 'partial')
     write_json(output, result, protected+artifacts)
     return result
@@ -205,11 +305,12 @@ def main():
     p.add_argument('--output', required=True)
     p.add_argument('--preview-dir')
     p.add_argument('--pdf', help='Optional PDF destination; never inferred from completion of HTML export')
+    p.add_argument('--companion', action='append', default=[], help='Repeatable existing artifact to hash and protect, such as an audit JSON or editable report')
     p.add_argument('--browser', help='Existing Chrome/Edge/Chromium executable')
     p.add_argument('--static-only', action='store_true')
     p.add_argument('--work-dir', help='Existing writable directory for a temporary isolated browser profile')
     a = p.parse_args()
-    result = check(a.html, a.output, a.preview_dir, a.pdf, a.browser, not a.static_only, a.work_dir)
+    result = check(a.html, a.output, a.preview_dir, a.pdf, a.browser, not a.static_only, a.work_dir, companions=a.companion)
     print(json.dumps({'automatic_status': result['automatic_status'], 'visual_review': 'not_checked', 'output': a.output}))
     raise SystemExit(2 if result['automatic_status'] == 'failed' or (a.pdf and result['pdf']['status'] != 'exported') else 0)
 

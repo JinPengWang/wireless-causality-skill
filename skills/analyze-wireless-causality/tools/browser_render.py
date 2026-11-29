@@ -110,7 +110,9 @@ class Chromium:
 
     def pdf(self, output):
         self.call('Emulation.setEmulatedMedia', {'media': 'print'})
-        result = self.call('Page.printToPDF', {'printBackground': True, 'preferCSSPageSize': True, 'displayHeaderFooter': False})
+        result = self.call('Page.printToPDF', {'printBackground': True, 'preferCSSPageSize': True,
+                                              'displayHeaderFooter': False, 'generateTaggedPDF': True,
+                                              'generateDocumentOutline': True})
         payload = base64.b64decode(result['data'], validate=True)
         if not payload.startswith(b'%PDF-'):
             raise RuntimeError('Invalid browser PDF')

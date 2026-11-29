@@ -1,5 +1,6 @@
 {
   "schema_version": 3,
+  "claim_index": "sidecar",
   "summary": "REPLACE_WITH_THE_MAIN_RESULT_AND_ITS_MATERIAL_BOUNDARY",
   "sections": [
     {

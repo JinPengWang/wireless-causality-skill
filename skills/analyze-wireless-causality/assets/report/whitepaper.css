@@ -38,6 +38,7 @@ code, pre { font-family: Consolas, "Liberation Mono", monospace; font-size: .85e
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--soft); padding: 14px; line-height: 1.5; }
 .audit { margin-top: 36px; }
 .audit article { border-bottom: 1px solid var(--rule); padding-bottom: 12px; }
+.print-companion-label { display: none; }
 footer { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--rule); }
 @media (max-width: 600px) {
   main { padding: 24px 16px 40px; }
@@ -54,19 +55,22 @@ footer { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--rule);
   h1, h2, h3, dt, caption { break-after: avoid; }
   figure { break-inside: avoid; margin: 14pt 0; }
   figure img { max-height: 185mm; object-fit: contain; }
+  figcaption { break-before: avoid; }
   .visual-reading, .meta:has(+ .visual-reading) { break-before: avoid; }
   table { font-size: 9.5pt; }
-  thead { display: table-header-group; }
+  thead { display: table-header-group; break-inside: avoid; break-after: avoid; }
   tr { break-inside: avoid; }
   .table-wrap { overflow: visible; }
   .small-table { break-inside: avoid; }
-  .large-table { break-before: page; }
-  thead { break-after: avoid; }
   .assessment-note { break-after: avoid; }
   .meta, figcaption, caption { font-size: 9pt; }
   .summary { padding: 10pt 12pt 2pt; }
   .audit { break-before: page; }
   a { color: var(--heading); }
+  .screen-companion-link { display: none; }
+  .print-companion-label { display: inline; }
+  .result-evidence-footer { display: flex; flex-wrap: wrap; column-gap: 12pt; break-inside: avoid; }
+  .result-evidence-footer p { margin-bottom: 0; }
   footer { font-size: 9pt; }
   footer.report-footer { display: none; }
 }

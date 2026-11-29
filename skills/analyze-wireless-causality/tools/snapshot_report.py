@@ -21,6 +21,26 @@ from reexport_report import settings_digest
 
 
 DEFAULT_SKILL = Path(__file__).resolve().parents[1]
+# Dependencies of the standard renderer and its packaged environment, layout,
+# and reader checks. The reader check uses snapshot_report for package binding
+# and reexport_report for its settings digest.
+REPORT_RUNTIME_TOOLS = (
+    'browser_render.py', 'check_environment.py', 'check_reader_edition.py', 'check_report_layout.py',
+    'common.py', 'evidence_model.py', 'investigation_io.py', 'reexport_report.py',
+    'report_design.py', 'report_labels.py', 'report_writer.py', 'result_report.py',
+    'review_records.py', 'snapshot_report.py', 'verify_claims.py', 'write_report.py',
+)
+REPORT_RUNTIME_ASSETS = (
+    'presentation.template.json', 'reader_edition_request.template.json', 'result_presentation.template.json',
+    'theme.json', 'whitepaper.css',
+)
+
+
+def _invocation_record(kind):
+    original = getattr(sys, 'orig_argv', None)
+    if original is not None:
+        return {'invocation': kind, 'argv': list(original), 'argv_scope': 'process'}
+    return {'invocation': kind, 'argv': [sys.executable, *sys.argv], 'argv_scope': 'script_arguments_with_executable'}
 
 
 def _relative(path, root):
@@ -44,18 +64,24 @@ def _references(report):
         yield f'/provenance/artifacts/{index}', 'provenance', artifact
 
 
-def _runtime_files(root, include_tests):
+def _runtime_files(root, *, standard):
     tools, assets = root/'tools', root/'assets'/'report'
     if not tools.is_dir() or not assets.is_dir():
         raise ValueError('Renderer source root needs tools/ and assets/report/: '+str(root))
-    paths = sorted(p for p in tools.glob('*.py') if include_tests or not p.name.startswith('test_'))
-    paths.extend(sorted(p for p in assets.rglob('*') if p.is_file()))
+    if standard:
+        paths = [tools/name for name in REPORT_RUNTIME_TOOLS]
+        paths.extend(assets/name for name in REPORT_RUNTIME_ASSETS)
+    else:
+        paths = sorted(tools.glob('*.py'))
+        paths.extend(sorted(p for p in assets.rglob('*') if p.is_file()))
     for name in ['SKILL.md', 'skill_instructions.md']:
         if (root/name).is_file():
             paths.append(root/name)
             break
     for path in paths:
-        if not path.is_file() or _relative(path.resolve(), root) is None:
+        if not path.is_file():
+            raise ValueError('Missing renderer resource: '+str(path))
+        if _relative(path.resolve(), root) is None:
             raise ValueError('Runtime resource escapes its source root: '+str(path))
     if not (tools/'write_report.py').is_file():
         raise ValueError('Renderer source root has no tools/write_report.py')
@@ -102,14 +128,14 @@ def snapshot(ledger_path, output_dir, skill_root=None, source_root=None,
     operation separately and never certifies historical visual review anew.
     """
     ledger = Path(ledger_path).resolve()
-    requested_output = Path(output_dir)
+    requested_output = Path(output_dir).absolute()
     if requested_output.exists() or requested_output.is_symlink():
         raise ValueError('Use a fresh output directory; snapshots are never overwritten: '+str(requested_output))
     output = requested_output.resolve()
     skill_root = Path(skill_root if skill_root is not None else DEFAULT_SKILL).resolve()
-    # Historical and alternate renderers can have different dependencies.
-    # The current renderer does not import its maintenance test suite.
-    include_runtime_tests = source_root is not None or skill_root != DEFAULT_SKILL
+    # Historical and alternate renderers keep their own source tree. An
+    # explicitly declared tool is preserved through the ledger in either case.
+    standard_runtime = source_root is None and skill_root == DEFAULT_SKILL
     source_root = Path(source_root if source_root is not None else skill_root).resolve()
     _check_output(output, skill_root, source_root, ledger)
     if not ledger.is_file():
@@ -146,9 +172,9 @@ def snapshot(ledger_path, output_dir, skill_root=None, source_root=None,
     # Observe the live source as well as recovered source bytes; neither may be
     # changed by this operation. Copy only the bounded renderer dependency tree.
     for root in {skill_root, source_root}:
-        for path in _runtime_files(root, include_runtime_tests):
+        for path in _runtime_files(root, standard=standard_runtime):
             observe(path.resolve())
-    for path in _runtime_files(source_root, include_runtime_tests):
+    for path in _runtime_files(source_root, standard=standard_runtime):
         relative = path.relative_to(source_root)
         destination = _runtime_destination(relative)
         digest = observe(path.resolve())
@@ -225,6 +251,9 @@ def snapshot(ledger_path, output_dir, skill_root=None, source_root=None,
         audit = read_json(audit_path)
         if not isinstance(audit, dict) or json.dumps(audit.get('ledger'), sort_keys=True) != json.dumps(report, sort_keys=True):
             raise ValueError('The export audit belongs to a different ledger')
+        audit_base = audit.get('ledger_base')
+        if not isinstance(audit_base, str) or Path(audit_base) != ledger.parent:
+            raise ValueError('The export audit belongs to a different ledger evidence base')
         trace = audit.get('presentation')
         if not isinstance(trace, dict) or 'presentation' not in trace or not isinstance(trace.get('theme'), dict):
             raise ValueError('Supply the reader export audit containing its presentation and effective theme')
@@ -246,15 +275,17 @@ def snapshot(ledger_path, output_dir, skill_root=None, source_root=None,
                 validation['result_path'] = rewritten_paths[validation['result_path']]
 
     invocation = copy.deepcopy(_invocation) if _invocation is not None else {
-        'invocation': 'python_api', 'argv': list(getattr(sys, 'orig_argv', [sys.executable]+sys.argv)),
+        **_invocation_record('python_api'),
         'call': {'function': 'snapshot_report.snapshot', 'ledger_path': str(ledger), 'output_dir': str(output),
                  'skill_root': str(skill_root), 'source_root': str(source_root),
                  'presentation_path': str(Path(presentation_path).resolve()) if presentation_path is not None else None,
                  'theme_path': str(Path(theme_path).resolve()) if theme_path is not None else None,
                  'export_audit_path': edition.get('audit_path')}}
+    runtime_scope = ('standard report renderer, packaged checks and report assets' if standard_runtime else
+                     'renderer tools and report assets selected from the historical or alternate source tree')
     invocation.update({'cwd': str(Path.cwd().resolve()),
                        'scope': ['exact byte hashes for directly declared evidence, figures, numeric and provenance artifacts',
-                                 'renderer tools and assets/report resources; current-skill snapshots omit undeclared maintenance tests',
+                                 runtime_scope,
                                  'explicit presentation/theme bytes preserved; source_reader_edition records comparison with a supplied export audit',
                                  'current validator checks on the rewritten ledger without executing recovered source code',
                                  'historical assessments and commands retained as recorded; semantic truth is not certified'],
@@ -294,7 +325,8 @@ def snapshot(ledger_path, output_dir, skill_root=None, source_root=None,
         copied_digest = hashlib.sha256((json.dumps(archived, ensure_ascii=False, indent=2, allow_nan=False)+'\n').encode('utf-8')).hexdigest()
         manifest['archived_ledger'] = {'path': 'ledger.json', 'sha256': copied_digest}
         for name, payload in [('ledger.json', archived), ('snapshot_manifest.json', manifest)]:
-            (staging/name).write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8', newline='\n')
+            text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
+            (staging/name).write_bytes(text.encode('utf-8'))
         _verify_unchanged(original_hashes)
         # Exclusive mkdir prevents replacing an output that appears during the
         # staging operation, including an empty directory on POSIX systems.
@@ -316,7 +348,7 @@ def main():
     args = parser.parse_args()
     manifest = snapshot(args.ledger, args.output_dir, args.skill_root, args.source_root, args.presentation, args.theme,
                         export_audit_path=args.export_audit,
-                        _invocation={'invocation': 'cli', 'argv': list(getattr(sys, 'orig_argv', [sys.executable]+sys.argv))})
+                        _invocation=_invocation_record('cli'))
     print(json.dumps({'snapshot_manifest': str(Path(args.output_dir).resolve()/'snapshot_manifest.json'),
                       'source_reader_edition': manifest['source_reader_edition'],
                       'reexport_commands': manifest['reexport_commands']}, ensure_ascii=False, indent=2))

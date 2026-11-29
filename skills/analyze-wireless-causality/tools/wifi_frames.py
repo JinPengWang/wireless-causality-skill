@@ -2,7 +2,7 @@
 import argparse
 import re
 from collections import defaultdict
-from common import finite_number, number, read_json, write_json, ensure_output_safe, require_keys
+from common import finite_number, known_identity, number, read_json, write_json, ensure_output_safe, require_keys
 
 
 def decode_compressed_ba(start_seq, wire_hex, bitmap_bits):
@@ -37,7 +37,7 @@ def observed_retry_chains(frames, max_gap_s):
     for f in frames:
         if not required<=f.keys() or any(f[k] is None for k in required):
             raise ValueError('Retry reconstruction requires capture, TA/RA, TID, sequence, fragment, time, retry and source row')
-        if any(not isinstance(f[k],str) or not f[k].strip() or f[k].strip().lower() in {'unknown','unavailable'} for k in ['capture_id','transmitter','receiver']):
+        if any(not known_identity(f[key]) for key in ('capture_id', 'transmitter', 'receiver')):
             raise ValueError('Explicit capture and transmitter/receiver identities are required')
         if any(type(f[k]) is not int for k in ['seq','tid','fragment','source_row']) or not 0<=f['fragment']<=15 or f['source_row']<1:
             raise ValueError('Sequence, TID, fragment and source row require valid integers')

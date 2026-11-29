@@ -1,15 +1,28 @@
 """Summarize compatible measurements and compare declared independent pairs."""
 import argparse
+import math
 from collections import defaultdict
 import numpy as np
 from common import (finite_number, known_identity, measurement_signature, read_json,
-                    source_paths, validate_windows, write_json, ensure_output_safe)
+                    same_time, source_paths, validate_windows, write_json, ensure_output_safe)
 
 
 def weighted_quantile(values, weights, q):
     order = np.argsort(values)
-    v, w = np.asarray(values)[order], np.asarray(weights)[order]
-    return float(v[min(len(v) - 1, np.searchsorted(np.cumsum(w), q * sum(w), side='left'))])
+    v = np.asarray(values)[order]
+    w = np.asarray(weights)[order].tolist()
+    total = math.fsum(w)
+    # A jump at the requested probability is inclusive. Subtracting decimal
+    # time endpoints can put its weight a few floating-point steps short.
+    target = q * total - 4 * math.ulp(total)
+    left, right = 0, len(w) - 1
+    while left < right:
+        mid = (left + right) // 2
+        if math.fsum(w[:mid + 1]) >= target:
+            right = mid
+        else:
+            left = mid + 1
+    return float(v[left])
 
 
 def summarize(windows, min_coverage=0.8):
@@ -23,19 +36,27 @@ def summarize(windows, min_coverage=0.8):
     for key, rows in groups.items():
         rows.sort(key=lambda r: r['start_s'])
         valid = [r for r in rows if r['value'] is not None and r['coverage'] >= min_coverage]
+        durations = [r['end_s'] - r['start_s'] for r in valid]
+        coverage = [r['coverage'] for r in valid]
+        weights = [duration * fraction for duration, fraction in zip(durations, coverage)]
         item = dict(zip(['run_id', 'entity', 'direction', 'condition', 'pair_id', 'metric', 'unit'], key))
         item.update(kind=rows[0].get('kind', 'external_interval_mean'), definition=rows[0]['definition'],
                     measurement_id=rows[0].get('measurement_id'),
                     measurement_signature=list(measurement_signature(rows[0])),
                     total_windows=len(rows), valid_windows=len(valid), excluded_windows=len(rows) - len(valid),
-                    valid_seconds=sum((r['end_s'] - r['start_s']) * r['coverage'] for r in valid),
+                    valid_seconds=math.fsum(weights),
                     analyzed_span_s=rows[-1]['end_s'] - rows[0]['start_s'],
                     represented_window_seconds=sum(r['end_s'] - r['start_s'] for r in rows))
         item['valid_time_fraction'] = item['valid_seconds'] / item['analyzed_span_s']
         if valid:
             values = [r['value'] for r in valid]
-            weights = [(r['end_s'] - r['start_s']) * r['coverage'] for r in valid]
-            mean = float(np.average(values, weights=weights))
+            # A nominally equal window grid can have different represented
+            # widths after subtraction, especially with large time origins.
+            # On that grid the common width cancels from all relative weights.
+            uniform = all(same_time(duration, durations[0], max(abs(r['start_s']), abs(r['end_s'])))
+                          for r, duration in zip(valid, durations))
+            summary_weights = coverage if uniform else weights
+            mean = float(np.average(values, weights=summary_weights))
             item['mean_aggregation'] = 'valid_duration_weighted'
             if item['kind'] in {'ratio', 'event_mean', 'event_fraction'}:
                 if any(not {'aggregation_numerator', 'aggregation_denominator', 'scale'} <= r.keys() for r in valid):
@@ -46,8 +67,8 @@ def summarize(windows, min_coverage=0.8):
                 denominator = sum(r['aggregation_denominator'] for r in valid)
                 mean = sum(r['aggregation_numerator'] for r in valid) / denominator * next(iter(scales))
                 item['mean_aggregation'] = 'pooled_counts_or_observations'
-            item.update(mean=finite_number(mean, 'run mean'), p10=weighted_quantile(values, weights, .1),
-                        median=weighted_quantile(values, weights, .5), p90=weighted_quantile(values, weights, .9))
+            item.update(mean=finite_number(mean, 'run mean'), p10=weighted_quantile(values, summary_weights, .1),
+                        median=weighted_quantile(values, summary_weights, .5), p90=weighted_quantile(values, summary_weights, .9))
             item['spread_p90_p10'] = item['p90'] - item['p10']
         else:
             item.update(mean=None, p10=None, median=None, p90=None, spread_p90_p10=None)

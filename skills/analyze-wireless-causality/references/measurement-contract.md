@@ -29,6 +29,8 @@ Match application and radio files by run identity, endpoints, direction, acquisi
 
 Represent clock transforms explicitly, such as `t_common = offset_s + scale * t_source`, with anchor evidence and uncertainty. Distinguish clock offset, drift and genuine network/measurement delay. Cross-correlation can suggest an offset but cannot establish it independently when the analysis concerns causal lag. Do not silently shift signals until their peaks agree.
 
+Use the same reviewed time basis for any boundaries, anchors and signals compared directly. In the run manifest, record the source time resolution, origin, whether timestamps mark a point or an interval endpoint, and which derived outputs use the transform. Preserve acquisition gaps and segment resets when reconstructing elapsed time. Keep source-relative results when a shared basis cannot be established and state which ordering or phase comparisons remain unresolved.
+
 Keep coarse application measurements at their actual intervals. Aggregating radio observations onto those intervals is generally preferable to pretending interpolated application values are new high-rate observations.
 
 ## Carry measurement meaning into the report

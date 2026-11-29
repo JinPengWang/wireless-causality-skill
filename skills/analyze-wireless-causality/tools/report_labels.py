@@ -70,22 +70,44 @@ ZH.update(EXTRA_ZH)
 
 RESULT_EN = {'results': 'Results', 'evidence_index': 'Evidence index', 'source': 'Source'}
 RESULT_ZH = {'results': '分析结果', 'evidence_index': '证据索引', 'source': '来源'}
+SIDECAR_EN = {'evidence_index': 'Audit companion', 'evidence_id': 'Evidence'}
+SIDECAR_ZH = {'evidence_index': '复核材料', 'evidence_id': '证据'}
+SIDECAR_REQUIRED_LABELS = {
+    'analysis_status', 'continued', 'evidence_id', 'evidence_index', 'figure', 'limitations',
+    'next_test', 'no_items', 'results', 'scope', 'status_blocked', 'status_partial',
+    'summary', 'table', 'title',
+}
 
 
 def labels(report, presentation=None):
     language = report.get('language', 'en')
     result_edition = isinstance(presentation, dict) and presentation.get('schema_version') == 3
+    sidecar = result_edition and presentation.get('claim_index') == 'sidecar'
     if presentation is not None and 'labels' in presentation:
-        required = EN.keys() | (RESULT_EN.keys() if result_edition else set())
-        if presentation.get('language') != language or not isinstance(presentation['labels'], dict) or not required <= presentation['labels'].keys():
-            raise ValueError('Presentation must match ledger language and provide every label; see report_labels.EN')
+        if presentation.get('language') != language:
+            raise ValueError('Presentation must match ledger language')
         result = presentation['labels']
+        if not isinstance(result, dict):
+            raise ValueError('Presentation labels must be a mapping')
+        required = (SIDECAR_REQUIRED_LABELS if sidecar else
+                    EN.keys() | (RESULT_EN.keys() if result_edition else set()))
+        missing = required - result.keys()
+        if missing:
+            raise ValueError('Missing presentation labels: '+', '.join(sorted(missing)))
     elif language in {'en', 'en-US', 'English'}:
         result = {**EN, **RESULT_EN} if result_edition else EN
+        if sidecar:
+            result.update(SIDECAR_EN)
     elif language in {'zh', 'zh-CN', 'Chinese', '中文'}:
         result = {**ZH, **RESULT_ZH} if result_edition else ZH
+        if sidecar:
+            result.update(SIDECAR_ZH)
     else:
         raise ValueError('Supply a presentation label mapping for this language, or export the JSON model')
     if any(not isinstance(v, str) or not v.strip() for v in result.values()):
         raise ValueError('Presentation labels must be nonempty strings')
     return result
+
+
+def result_evidence_label(section_id, label):
+    return label['evidence_id']+' '+section_id

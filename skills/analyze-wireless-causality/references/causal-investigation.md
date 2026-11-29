@@ -75,7 +75,7 @@ Aggregate coefficients equally within declared independent units, then equally a
 
 Specify `prediction.step_s`, positive integer `lag_steps`, `train_fraction`, `min_test_rows`, and optional `gap_steps` at least as large as the lag. The selected recording must already have a regular grid at this scale; the backend does not interpolate or silently resample.
 
-At time t, the baseline uses lagged outcome and lagged controls. The expanded model additionally uses lagged exposure. Fit on each recording's earlier portion and score its later portion after the declared gap. Preserve complete-case exclusions and the exact held-out rows. Also fit with one whole independent unit held out, using other units only; never split one unit across training and testing. Cross-unit training weights rows equally, and scores retain separate recordings.
+At time t, the baseline uses lagged outcome and lagged controls. The expanded model additionally uses lagged exposure. Fit on each recording's earlier portion and score its later portion after the declared gap. In the result, `train_rows` and `test_rows` identify the target outcome observations. The paired `train_feature_rows` and `test_feature_rows` identify the lagged source observations in the same order. `excluded_or_gap_rows` lists observations unused in either role. Also fit with one whole independent unit held out, using other units only; never split one unit across training and testing. Cross-unit training weights rows equally. The held-out unit's ordered `training_recording_ids` select the exact target and feature row pairs from `lagged_example_rows`. Per-recording scores preserve their own target and feature rows.
 
 Whole-unit validation selects complete lagged rows independently of the within-recording fit. A constant exposure can prevent a local fit while still allowing a prediction from a model trained elsewhere. Each known independent unit has a holdout entry with training-unit IDs, scores or an explanation. Each held-out recording needs at least `min_test_rows` complete regular-grid examples for its own score. A unit with both scored and ineligible recordings is `partial`; inspect its `excluded_recordings`. Records with unknown unit identity contribute only to the within-recording analysis.
 
@@ -85,9 +85,29 @@ Whole-unit validation selects complete lagged rows independently of the within-r
 
 Each recording has one binary exposure (0/1). Average eligible outcomes within recording, then recordings within exposure condition, then pair differences equally across independent pairs. Declared matched controls must be observed and constant within a pair; varying controls require another design rather than an unnoticed adjustment.
 
-An `observational_paired` design returns a matched association and `inference.status: not_identified`. For `randomized_paired`, require `assignment_unit: independent_pair` and explicit `assignment_evidence`, `estimand`, `population`, `time_horizon`, `carryover_assessment`, `interference_assessment`, and `missingness_assessment`.
+An `observational_paired` design returns a matched association and `inference.status: not_identified`. For exact inference, add a `design` object to the paired task in the generic request template. Use these declarations only when the documented design supports them:
 
-For a new randomized-design request, record `assignment_status: documented` when the assignment record supports the declared design, or use `unknown` or `nonrandomized` when it does not. In `assignment_evidence`, identify the source and how the order was assigned within each pair. Existing requests with substantive evidence text and no status field remain supported. An unresolved required field, common placeholder, incompatible assignment unit, explicit nonrandom allocation, or a supplied status other than `documented` leaves the observed pair differences available. In that case inference is `not_identified`, `unresolved_fields` lists the offending keys and the test has no p-value. A structured status and a text screen cannot verify the contents of an assignment record or interpret every free-text qualification.
+```json
+{
+  "type": "randomized_paired",
+  "assignment_unit": "independent_pair",
+  "assignment_status": "documented",
+  "assignment_model": "independent_fair_pair_swaps",
+  "analysis_set": "complete_prespecified",
+  "assigned_recording_ids": ["<recording-id-from-assignment-log>", "<another-recording-id>"],
+  "assignment_evidence": "<location, assignment procedure and outcome-independent analysis rule>",
+  "estimand": "<contrast and weighting>",
+  "population": "<population>",
+  "time_horizon": "<outcome horizon>",
+  "carryover_assessment": "<assess carryover>",
+  "interference_assessment": "<assess interference>",
+  "missingness_assessment": "<reconcile assigned recordings and outcome observations>"
+}
+```
+
+`independent_fair_pair_swaps` means each pair permits exactly two complete label assignments, both with probability one-half, independently across pairs. The two assignments swap all labels within a pair together, including repeated observations governed by the same allocation. A cohort-wide balance constraint, unequal swap probabilities or separately randomized repeats need a different test. `complete_prespecified` means the cohort and outcome support were defined before inspecting outcomes and all assigned outcomes on that support are represented. List all assigned normalized recording IDs from the verified design record, and reconcile planned observation windows with their source records.
+
+The backend checks the recording roster, observed outcome rows and eligibility of every submitted pair/recording. Absent or incompatible declarations, roster changes, missing outcomes and excluded pairs leave descriptive differences available with `inference.status: not_identified` and the relevant `unresolved_fields`. Legacy randomized requests without the new declarations remain usable for descriptive contrasts. A supplied `assignment_status` must be `documented` for inference. Software cannot check whether a declared plan is authentic or detect planned observations omitted from the normalized table without a missing value marker.
 
 For carryover, interference or missingness, explain why an inapplicable risk can be set aside. For example, “Not applicable: each paired device received only one condition” supplies a carryover assessment. A bare “not applicable” leaves that assessment unresolved. Common declarations such as “Randomization: unknown” or “non-random assignment” leave the observed contrasts available without a randomization p-value.
 
@@ -102,6 +122,8 @@ Record every requested analysis as `planned`, `executed`, `partial`, `unsupporte
 Declare the family of tests before inspecting p-values. `multiplicity` requires `method` (`holm` or `none`), a rationale and named disjoint `families` of analysis IDs. Every computed p-value must belong to a family. Holm retains the full declared family size, treating unexecuted members conservatively as p=1 internally while exposing their p-values as null and status as `not_tested`. No unexecuted test is called passed. `none` needs an explicit scientific justification; a single selected discovery among many unrecorded scans is not a single-test family.
 
 Choose validation appropriate to the design: independent replication, held-out units, influence, heterogeneity, diagnostic plots, negative controls, timing/window sensitivity, falsification or randomized contrasts. Do not insist that every method use the same validation. Preserve the strongest alternative explanation, observations that contradict the favored mechanism and negative/unstable results. `execution_summary` does not state whether the scientific question or delivery requirements were satisfied.
+
+For a priority mechanism, identify the strongest plausible competing explanation and what observation would distinguish them within the requested scope. Use available measurements at the relevant endpoint and time scale for that check. Retain the actual result, support and exceptions, including when the available measurement covers only part of an exposure or outcome. If the observations fit both explanations or the decisive signal is unavailable, state what remains unresolved and specify a follow-up that could distinguish them. A proxy-based result supports only the proxy's measured scope unless its relationship to the target endpoint is independently established.
 
 ## Report executed results
 
