@@ -1,0 +1,165 @@
+name: Skill CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.9", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r tools/requirements.txt
+          python -c "import subprocess, sys; sys.version_info < (3, 11) and subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'tomli'])"
+
+      - name: Check environment capabilities
+        shell: bash
+        run: >-
+          python -B -X utf8 tools/check_environment.py
+          --require workbook
+          --require statistics
+          --require plots
+          --require html
+          --require snapshot
+          --require images
+
+      - name: Validate pyproject.toml and VERSION
+        shell: bash
+        run: |
+          python -B -X utf8 - <<'PY'
+          from pathlib import Path
+          try:
+              import tomllib
+          except ModuleNotFoundError:
+              import tomli as tomllib
+
+          version = Path('VERSION').read_text(encoding='utf-8').strip()
+          data = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))
+          project = data['project']
+          assert project['name'] == 'analyze-wireless-causality', project['name']
+          assert project['version'] == version, (project['version'], version)
+          assert project['scripts']['awc'] == 'awc:main', project['scripts']
+          assert data['tool']['setuptools']['package-dir'] == {'': 'tools'}
+          print(f'Validated pyproject.toml v{version}')
+          PY
+
+      - name: Verify Markdown relative links
+        shell: bash
+        run: |
+          python -B -X utf8 - <<'PY'
+          import re
+          from pathlib import Path
+          from urllib.parse import unquote
+
+          root = Path('.').resolve()
+          excluded = {'logs', 'results', '.git', '__pycache__'}
+          link_re = re.compile(r'!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+          broken = []
+          checked = 0
+          for md in sorted(root.rglob('*.md')):
+              if any(part in excluded for part in md.relative_to(root).parts):
+                  continue
+              in_fence = False
+              for lineno, line in enumerate(md.read_text(encoding='utf-8').splitlines(), 1):
+                  if line.lstrip().startswith(('```', '~~~')):
+                      in_fence = not in_fence
+                      continue
+                  if in_fence:
+                      continue
+                  for raw in link_re.findall(line):
+                      if raw.startswith(('http://', 'https://', 'mailto:', '#')):
+                          continue
+                      target_str = unquote(raw.split('#', 1)[0])
+                      if not target_str:
+                          continue
+                      checked += 1
+                      target = (md.parent / target_str).resolve()
+                      if not target.exists():
+                          broken.append(f'{md.relative_to(root)}:{lineno} -> {raw}')
+          if broken:
+              raise SystemExit('Broken markdown relative links:\n' + '\n'.join(broken))
+          print(f'Verified {checked} markdown relative links with 0 broken links.')
+          PY
+
+      - name: Run full test suite
+        shell: bash
+        run: python -B -X utf8 tools/run_tests.py --suite all -v
+
+      - name: Test inside spaced directory on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $spacedBase = Join-Path $env:RUNNER_TEMP 'Wireless Skill Test Dir'
+          $spacedSkill = Join-Path $spacedBase 'analyze-wireless-causality'
+          New-Item -ItemType Directory -Path $spacedBase -Force | Out-Null
+          $copyCode = @'
+          import shutil, sys
+          from pathlib import Path
+          src, dst = Path('.').resolve(), Path(sys.argv[1])
+          ignore = shutil.ignore_patterns('.git', '__pycache__', 'logs', 'results', '*.pyc', '*.pyo')
+          shutil.copytree(src, dst, ignore=ignore)
+          '@
+          $copyCode | python -B -X utf8 - $spacedSkill
+          python -B -X utf8 (Join-Path $spacedSkill 'tools\check_environment.py') --require html --require snapshot --require workbook --require statistics
+          python -B -X utf8 (Join-Path $spacedSkill 'tools\run_tests.py') --suite fast
+          Remove-Item -LiteralPath $spacedBase -Recurse -Force
+
+      - name: Verify install-skill.py in temporary target
+        shell: bash
+        run: |
+          python -B -X utf8 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          root = Path('.').resolve()
+          candidates = [root / 'scripts' / 'install-skill.py', root.parents[1] / 'scripts' / 'install-skill.py']
+          installer = next((p for p in candidates if p.is_file()), None)
+          if installer is None:
+              print('install-skill.py not present in standalone skill checkout; skipping.')
+              raise SystemExit(0)
+          with tempfile.TemporaryDirectory(prefix='awc_install_ci_') as tmp:
+              target_root = Path(tmp) / 'skill root with spaces'
+              cmd = [
+                  sys.executable, '-B', '-X', 'utf8', str(installer),
+                  '--source', str(root),
+                  '--skill-root', str(target_root),
+                  '--check-hygiene',
+              ]
+              first = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8')
+              assert first.returncode == 0, first.stderr or first.stdout
+              data1 = json.loads(first.stdout)
+              assert data1['status'] == 'installed' and data1['files_verified'] > 0, data1
+              second = subprocess.run(cmd + ['--verify-only'], capture_output=True, text=True, encoding='utf-8')
+              assert second.returncode == 0, second.stderr or second.stdout
+              data2 = json.loads(second.stdout)
+              assert data2['status'] == 'verified' and data2['files_verified'] == data1['files_verified'], data2
+              link = Path(data1['global_entry'])
+              if os.name == 'nt':
+                  os.rmdir(link)
+              else:
+                  link.unlink()
+              print(f"Verified install-skill.py ({data1['link_type']}, {data1['files_verified']} files).")
+          PY

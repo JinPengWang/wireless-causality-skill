@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "path": "REPLACE_TX_POWER_CONTROL_TABLE.csv",
+      "columns": {
+        "unit_id": "REPLACE_INDEPENDENT_UNIT_COLUMN",
+        "episode_id": "REPLACE_OPPORTUNITY_COLUMN",
+        "control": "REPLACE_CONTROL_COLUMN",
+        "event": "REPLACE_TX_POWER_EVENT_CODE_COLUMN",
+        "time": "REPLACE_TIMESTAMP_COLUMN"
+      },
+      "clock_id": "REPLACE_REVIEWED_TX_POWER_CLOCK_AND_ORIGIN",
+      "time_unit": "REPLACE_TIME_UNIT",
+      "uncertainty": null,
+      "stage_map": {
+        "REPLACE_TX_POWER_DEGRADATION_CODE": "degradation",
+        "REPLACE_TX_POWER_INPUT_CODE": "input_available",
+        "REPLACE_TX_POWER_ELIGIBLE_CODE": "eligible",
+        "REPLACE_TX_POWER_DECISION_CODE": "decision",
+        "REPLACE_TX_POWER_EFFECTIVE_CODE": "effective",
+        "REPLACE_TX_POWER_REPORTED_CODE": "reported",
+        "REPLACE_TX_POWER_RECOVERY_CODE": "recovery",
+        "REPLACE_TX_POWER_DEADLINE_CODE": "deadline"
+      },
+      "mapping_basis": "REPLACE_TX_POWER_EVENT_DICTIONARY_VERSION_LOCATOR_AND_TIME_BASIS"
+    },
+    {
+      "path": "REPLACE_RF_SELECTION_CONTROL_TABLE.csv",
+      "columns": {
+        "unit_id": "REPLACE_INDEPENDENT_UNIT_COLUMN",
+        "episode_id": "REPLACE_OPPORTUNITY_COLUMN",
+        "control": "REPLACE_CONTROL_COLUMN",
+        "event": "REPLACE_RF_SELECTION_EVENT_CODE_COLUMN",
+        "time": "REPLACE_TIMESTAMP_COLUMN"
+      },
+      "clock_id": "REPLACE_REVIEWED_RF_SELECTION_CLOCK_AND_ORIGIN",
+      "time_unit": "REPLACE_TIME_UNIT",
+      "uncertainty": null,
+      "stage_map": {
+        "REPLACE_RF_SELECTION_DEGRADATION_CODE": "degradation",
+        "REPLACE_RF_SELECTION_INPUT_CODE": "input_available",
+        "REPLACE_RF_SELECTION_ELIGIBLE_CODE": "eligible",
+        "REPLACE_RF_SELECTION_DECISION_CODE": "decision",
+        "REPLACE_RF_SELECTION_EFFECTIVE_CODE": "effective",
+        "REPLACE_RF_SELECTION_REPORTED_CODE": "reported",
+        "REPLACE_RF_SELECTION_RECOVERY_CODE": "recovery",
+        "REPLACE_RF_SELECTION_DEADLINE_CODE": "deadline"
+      },
+      "mapping_basis": "REPLACE_RF_SELECTION_EVENT_DICTIONARY_VERSION_LOCATOR_AND_TIME_BASIS"
+    }
+  ],
+  "budgets": {
+    "tx_power": {
+      "decision": {"limit_s": null, "basis": "REPLACE_TX_POWER_DECISION_BUDGET_SOURCE"},
+      "actuation": {"limit_s": null, "basis": "REPLACE_TX_POWER_ACTUATION_BUDGET_SOURCE"},
+      "response": {"limit_s": null, "basis": "REPLACE_TX_POWER_RESPONSE_BUDGET_SOURCE"}
+    },
+    "rf_selection": {
+      "decision": {"limit_s": null, "basis": "REPLACE_RF_SELECTION_DECISION_BUDGET_SOURCE"},
+      "actuation": {"limit_s": null, "basis": "REPLACE_RF_SELECTION_ACTUATION_BUDGET_SOURCE"},
+      "response": {"limit_s": null, "basis": "REPLACE_RF_SELECTION_RESPONSE_BUDGET_SOURCE"}
+    }
+  }
+}

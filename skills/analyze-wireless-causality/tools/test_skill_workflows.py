@@ -33,7 +33,7 @@ class SkillWorkflowTests(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
-        self.root = Path(workspace.name)
+        self.root = Path(workspace.name).resolve()
         self.run_dir = self.root/'investigation'
         self.run_dir.mkdir()
 

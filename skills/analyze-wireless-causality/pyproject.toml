@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "analyze-wireless-causality"
+version = "2.0.0"
+description = "Evidence-bound wireless performance investigation, adaptive control diagnosis, and reproducible reporting toolkit"
+readme = {file = "SKILL.md", content-type = "text/markdown"}
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24,<3",
+    "openpyxl>=3.1,<4",
+    "matplotlib>=3.7,<4",
+    "Pillow>=10,<12",
+]
+
+[project.optional-dependencies]
+pdf = ["websocket-client>=1.6,<2"]
+parquet = ["pyarrow>=14,<20"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+awc = "awc:main"
+
+[tool.setuptools]
+package-dir = {"" = "tools"}
+py-modules = [
+    "align_clocks",
+    "audit_workbooks",
+    "awc",
+    "browser_render",
+    "build_windows",
+    "causal_analysis",
+    "check_environment",
+    "check_reader_edition",
+    "check_report_layout",
+    "common",
+    "compare_runs",
+    "control_diagnosis",
+    "control_log",
+    "control_response",
+    "detect_events",
+    "diagnostic_benchmark",
+    "diff_counters",
+    "event_analysis",
+    "evidence_model",
+    "extract_log_table",
+    "field_semantics",
+    "investigation_io",
+    "plot_results",
+    "plot_style",
+    "plot_windows",
+    "profile_excursions",
+    "quality_profile",
+    "reexport_report",
+    "report_design",
+    "report_labels",
+    "report_writer",
+    "result_report",
+    "review_records",
+    "run_tests",
+    "snapshot_report",
+    "state_contrasts",
+    "verify_claims",
+    "wifi_frames",
+    "write_report",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tools"]
+python_files = ["test_*.py"]

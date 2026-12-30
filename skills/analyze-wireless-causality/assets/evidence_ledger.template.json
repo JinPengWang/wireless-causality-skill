@@ -9,7 +9,7 @@
       "id": "P1",
       "statement": "REPLACE_STATEMENT",
       "status": "observed",
-      "calculation": "REPLACE_POPULATION_FORMULA_WINDOW_AND_SELECTION",
+      "calculation": "REPLACE_ACTUAL_MEASUREMENT_OR_QUALITATIVE_EVIDENCE_REVIEW_AND_SELECTION",
       "evidence": [
         {
           "path": "REPLACE_ARTIFACT",
@@ -33,7 +33,7 @@
       "id": "H1",
       "statement": "REPLACE_STATEMENT",
       "status": "candidate",
-      "calculation": "REPLACE_POPULATION_FORMULA_WINDOW_AND_SELECTION",
+      "calculation": "REPLACE_ACTUAL_ANALYSIS_BASIS_AND_SELECTION_NO_NEW_CALCULATION_REQUIRED",
       "evidence": [
         {
           "path": "REPLACE_ARTIFACT",
@@ -48,11 +48,11 @@
       "figures": [],
       "limitations": "REPLACE_LIMITATIONS",
       "priority": 1,
-      "priority_reason": "REPLACE_EVIDENCE_IMPACT_REPLICATION_AND_COUNTEREVIDENCE",
+      "priority_reason": "REPLACE_REASONED_PRIORITY_USING_OBSERVATIONS_MECHANISM_KNOWLEDGE_AND_RELEVANT_ALTERNATIVES",
       "mechanism": "REPLACE_MECHANISM",
-      "support": "REPLACE_SUPPORT",
+      "support": "REPLACE_OBSERVED_SUPPORT_AND_DOMAIN_REASONING_EXPLAINING_WHICH_PART_IS_INFERRED",
       "counterevidence": "REPLACE_COUNTEREVIDENCE",
-      "next_test": "REPLACE_DISCRIMINATING_TEST",
+      "next_test": "REPLACE_USEFUL_NEXT_ACTION_OR_REASON_NO_FURTHER_CHECK_IS_NEEDED_FOR_THIS_QUESTION",
       "explains": [
         "P1"
       ],

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {"path": "REPLACE_SOURCE", "sha256": "REPLACE_SHA256"}
+  ],
+  "episodes": [
+    {
+      "unit_id": "REPLACE_INDEPENDENT_UNIT",
+      "episode_id": "REPLACE_EPISODE",
+      "control": "REPLACE_TARGET_AND_ACTION",
+      "marks": {
+        "eligible": {"clock_id": "REPLACE_CLOCK", "bounds_s": [null, null], "evidence": "REPLACE_RULE_AND_INPUT_LOCATION"},
+        "decision": {"clock_id": "REPLACE_CLOCK", "bounds_s": [null, null], "evidence": "REPLACE_DECISION_LOCATION"},
+        "effective": {"clock_id": "REPLACE_CLOCK", "bounds_s": [null, null], "evidence": "REPLACE_APPLICATION_LOCATION"},
+        "deadline": {"clock_id": "REPLACE_CLOCK", "bounds_s": [null, null], "evidence": "REPLACE_DEADLINE_BASIS"}
+      },
+      "budgets": {
+        "actuation": {"limit_s": null, "basis": "REPLACE_SPECIFICATION_LOCATION"}
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "path_base": "request_dir",
+  "source": {
+    "path": "REPLACE_SOURCE_TABLE.csv",
+    "encoding": "utf-8-sig"
+  },
+  "time_column": "REPLACE_SOURCE_TIMESTAMP_COLUMN",
+  "source_time_scale": null,
+  "transform": {
+    "source_clock_id": "REPLACE_SOURCE_CLOCK_ID",
+    "target_clock_id": "REPLACE_TARGET_CLOCK_ID",
+    "offset_s": null,
+    "drift_ppm": 0.0,
+    "t_ref_s": 0.0,
+    "base_uncertainty_s": null,
+    "drift_uncertainty_ppm": 0.0,
+    "anchor_evidence": "REPLACE_ANCHOR_MEASUREMENT_METHOD_AND_EVIDENCE_LOCATOR"
+  }
+}

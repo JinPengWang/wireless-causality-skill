@@ -11,6 +11,8 @@
 
 ## Method selection and scope
 
+This reference governs numerical investigations selected for a useful question; it is not the default route for every diagnosis. Begin with the [diagnostic workflow](diagnostic-workflow.md): synthesize observations, mechanism knowledge and context, explain the current preference, then decide whether evidence review, case comparison or calculation could change the decision. A reasoned qualitative explanation needs no new backend request. Formal effect claims continue to require a valid design and actual estimation.
+
 Choose the method from the current question, design and observable quantities. Descriptive comparisons, threshold events, conditional association, incremental prediction and intervention effects answer different questions. No backend is mandatory, no device is the default winner, and no universal grid or experimental schedule is imposed.
 
 Use `causal_analysis.py` for its supported designs. Keep ordinary descriptive work in `compare_runs.py`, `detect_events.py` and source-specific summaries when those are the appropriate answers. An unsupported effect design does not prohibit useful association or mechanism investigation. If a suitable nonlinear, categorical, longitudinal or other estimator is needed, add an explicit backend rather than forcing it through a linear model.
@@ -19,9 +21,11 @@ The implemented backend registry contains:
 
 | Method | Numerical result | Permitted interpretation |
 |---|---|---|
-| `adjusted_association` | Per-recording outcome-on-exposure/control linear coefficients and diagnostics | Conditional association under the stated model |
+| `adjusted_association` | Per-recording outcome-on-exposure/control linear coefficients and diagnostics | Conditional association under the stated model (no window-iid p-values) |
 | `lagged_prediction` | Baseline versus expanded out-of-sample MSE, by recording and held-out independent unit | Incremental predictive information at a nominal lag |
-| `paired_contrast` | Per-recording means, matched independent-pair differences and influence summaries | Observed matched contrast; conditional intervention interpretation only for a defensible declared randomized paired design |
+| `paired_contrast` | Per-recording means, matched independent-pair differences and influence summaries | Observed matched contrast; conditional intervention interpretation only for a defensible declared randomized paired design (exact enumeration for 2–16 pairs; explicit fixed-seed Monte Carlo randomization for >16 pairs) |
+| `binned_nonlinear_association` | Per-recording explicit-edge or quantile-binned exposure/outcome summaries, adjacent slopes and monotonicity | Descriptive nonlinear/cliff/saturation profile under unadjusted or pre-stratified exposures (no p-values) |
+| `binary_outcome_association` | Per-recording unadjusted or Mantel-Haenszel discrete-stratified risk differences and ratios for 0/1 outcomes | Descriptive conditional risk contrast for binary wireless symptoms such as audio stalls (no window-iid p-values) |
 
 Tigramite remains an optional **integration specification**, not an implemented backend in this registry. Naming an unavailable method returns `unsupported`. See [tigramite-backend.md](tigramite-backend.md) for its distinct assumptions and future integration requirements.
 
@@ -111,7 +115,12 @@ The backend checks the recording roster, observed outcome rows and eligibility o
 
 For carryover, interference or missingness, explain why an inapplicable risk can be set aside. For example, “Not applicable: each paired device received only one condition” supplies a carryover assessment. A bare “not applicable” leaves that assessment unresolved. Common declarations such as “Randomization: unknown” or “non-random assignment” leave the observed contrasts available without a randomization p-value.
 
-The randomized backend enumerates all independent-pair sign assignments for **2–16 pairs** and tests the absolute equal-pair mean under the sharp null of no effect. This computational bound is not a scientific adequacy threshold. Outside that range, retain descriptive differences and mark inference unsupported; do not silently switch tests. Its conditional intervention interpretation depends on the declared assignment and design being valid. Software does not verify randomization, exchangeability, missingness ignorability, no carryover or no interference.
+The randomized backend enumerates all independent-pair sign assignments for **2–16 pairs** and tests the absolute equal-pair mean under the sharp null of no effect. This computational bound is not a scientific adequacy threshold. For **>16 pairs**, inference remains `unsupported` unless `design` explicitly declares both `mc_permutations` (integer in `[1000, 200000]`) and `seed` (nonnegative integer), in which case it runs a reproducible fixed-seed Monte Carlo paired sign-flip test with conservative p-value `(1 + count_extreme) / (1 + mc_permutations)` and reports `monte_carlo_se`. It never silently switches tests. Its conditional intervention interpretation depends on the declared assignment and design being valid. Software does not verify randomization, exchangeability, missingness ignorability, no carryover or no interference.
+
+### Binned nonlinear association & binary outcome association
+
+- `binned_nonlinear_association`: configure `binning` with `{"mode": "edges", "edges": [...]}` (at least 3 strictly increasing bounds) or `{"mode": "quantiles", "n_bins": 2..20}`, plus optional `min_bin_rows` (default 3). Requires `controls: []` (pre-stratify recordings instead of silently dropping controls). Reports per-bin means/medians/ranges, adjacent slopes, monotonicity classification and independent-unit aggregation of `endpoint_delta`.
+- `binary_outcome_association`: requires strictly `0/1` outcomes and `0/1` exposures. With `controls: []`, computes per-recording arm rates, `risk_difference` and `risk_ratio`. With discrete controls (at most 50 distinct strata per recording), computes per-stratum counts and Mantel-Haenszel common `risk_difference` across two-arm comparable strata while reporting excluded single-arm rows. Neither method emits window-iid p-values.
 
 Missing/unmatched units and recording failures remain visible. Complete-case selection can change the target population. The backend does not estimate confidence intervals, heterogeneous causal effects or individual-event counterfactuals.
 
@@ -123,7 +132,7 @@ Declare the family of tests before inspecting p-values. `multiplicity` requires 
 
 Choose validation appropriate to the design: independent replication, held-out units, influence, heterogeneity, diagnostic plots, negative controls, timing/window sensitivity, falsification or randomized contrasts. Do not insist that every method use the same validation. Preserve the strongest alternative explanation, observations that contradict the favored mechanism and negative/unstable results. `execution_summary` does not state whether the scientific question or delivery requirements were satisfied.
 
-For a priority mechanism, identify the strongest plausible competing explanation and what observation would distinguish them within the requested scope. Use available measurements at the relevant endpoint and time scale for that check. Retain the actual result, support and exceptions, including when the available measurement covers only part of an exposure or outcome. If the observations fit both explanations or the decisive signal is unavailable, state what remains unresolved and specify a follow-up that could distinguish them. A proxy-based result supports only the proxy's measured scope unless its relationship to the target endpoint is independently established.
+For a priority mechanism, explain the current preference, the strongest plausible competing explanation and what observation could change the judgment. Use existing evidence when adequate; execute a further check when its likely decision value justifies the work and available measurements resolve it. Retain actual results, support and exceptions, including partial exposure or outcome coverage. If observations fit both explanations or the decisive signal is unavailable, state what remains unresolved while preserving the engineering interpretation that is justified. Suggest a discriminating follow-up when useful. A proxy-based result supports only the proxy's measured scope unless its relationship to the target endpoint is independently established.
 
 ## Report executed results
 

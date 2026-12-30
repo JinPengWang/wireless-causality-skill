@@ -1,6 +1,46 @@
 """Event-relative summaries across declared layers, retaining alignment uncertainty and gaps."""
 import math
-from common import finite_number, known_identity, require_keys, same_time, validate_windows
+from bisect import bisect_left, bisect_right
+from itertools import accumulate
+
+from common import finite_number, known_identity, measurement_signature, require_keys, same_time, validate_windows
+
+
+class _WindowSeries:
+    """Time index for one validated recording/metric, retaining input indices."""
+
+    def __init__(self, rows):
+        rows.sort(key=lambda pair: pair[1]['start_s'])
+        self.rows = rows
+        self.starts = [row['start_s'] for _, row in rows]
+        # Validation tolerates rounding overlap. Very short windows can then
+        # have decreasing ends, so bisect their running maxima instead.
+        self.max_ends = list(accumulate((row['end_s'] for _, row in rows), max))
+        self.supports_means = all(row.get('kind', 'external_interval_mean') in
+                                  {'interval_mean', 'external_interval_mean'} for _, row in rows)
+
+    def candidates(self, start, end):
+        # Only discard windows with no positive overlap. clipped_window still
+        # applies the original tolerance at the supplied arithmetic scale.
+        left = bisect_right(self.max_ends, start)
+        right = bisect_left(self.starts, end)
+        return self.rows[left:right]
+
+    def predecessor(self, start):
+        # The last strictly earlier bin may be outside both requested phases.
+        pos = bisect_left(self.starts, start)
+        return self.rows[pos-1][1] if pos else None
+
+    def phase(self, anchor, interval, split_policy):
+        start, end = anchor + interval[0], anchor + interval[1]
+        return phase_summary(self.candidates(start, end), start, end, split_policy, anchor)
+
+
+def _index_windows(windows):
+    groups = {}
+    for index, row in enumerate(windows):
+        groups.setdefault((row['run_id'], row['metric']), []).append((index, row))
+    return {key: _WindowSeries(rows) for key, rows in groups.items()}
 
 
 def clipped_window(row, start, end, arithmetic_scale):
@@ -77,6 +117,43 @@ def threshold_followup(rows, start, end):
     return followup, gaps, last_observed_end is None or not close_end
 
 
+def contrast_counts(observations):
+    """Count event contrasts, deduplicating units within each support category."""
+    complete = [unit for unit, status in observations if status == 'complete']
+    partial = [unit for unit, status in observations if status == 'partial']
+    supported = len(complete) + len(partial)
+    return {'n_events_with_contrast': supported,
+            'n_events_with_complete_contrast': len(complete),
+            'n_events_with_partial_contrast': len(partial),
+            'n_events_without_contrast': len(observations) - supported,
+            'n_units_with_contrast': len(set(complete) | set(partial)),
+            'n_units_with_complete_contrast': len(set(complete)),
+            'n_units_with_partial_contrast': len(set(partial))}
+
+
+def contrast_support(results):
+    """Every requested event and signal has a row, including unsupported mappings."""
+    signals, events = {}, {}
+    for row in results:
+        status = row['contrast_status']
+        signals.setdefault(row['signal_id'], []).append((row['unit_id'], status))
+        events.setdefault((row['event_id'], row['unit_id']), []).append(status)
+    by_event, joint = [], []
+    for (event_id, unit), statuses in events.items():
+        complete = statuses.count('complete')
+        partial = statuses.count('partial')
+        missing = len(statuses) - complete - partial
+        status = 'not_assessable' if missing else 'partial' if partial else 'complete'
+        joint.append((unit, status))
+        by_event.append({'event_id': event_id, 'unit_id': unit, 'joint_contrast_status': status,
+                         'n_complete_signals': complete, 'n_partial_signals': partial,
+                         'n_unassessable_signals': missing})
+    return {'by_signal': [{'signal_id': key, **contrast_counts(rows)} for key, rows in signals.items()],
+            'by_event': by_event, 'joint': contrast_counts(joint),
+            'scope': ('Nominal pre/post coverage only. Joint support requires every requested signal on '
+                      'the same event. Complete and partial unit counts can overlap across events.')}
+
+
 def analyze(request, data):
     require_keys(request, ['schema_version', 'events', 'signals', 'pre_interval_s', 'post_interval_s'],
                  ['schema_version', 'data', 'events', 'signals', 'pre_interval_s', 'post_interval_s', 'split_policy'], 'event request')
@@ -88,8 +165,8 @@ def analyze(request, data):
     signal_ids = [s['id'] for s in request['signals']]
     if len(signal_ids) != len(set(signal_ids)):
         raise ValueError('Signal ids must be distinct')
-    recording_units = {}
-    windows = validate_windows(data['windows'])
+    recording_units, threshold_contracts = {}, {}
+    series_by_key = _index_windows(validate_windows(data['windows']))
     intervals = []
     for name in ('pre_interval_s', 'post_interval_s'):
         pair = request[name]
@@ -129,16 +206,26 @@ def analyze(request, data):
                      'contrast_status': 'not_assessable',
                      'layer': signal['layer'], 'anchor_origin': event['origin'], 'anchor_evidence': event['evidence']}
             run_id = event['recordings'].get(signal['id'])
-            rows = [(i, w) for i, w in enumerate(windows) if w['run_id'] == run_id and w['metric'] == signal['metric']]
-            if not rows:
+            metric = signal['metric']
+            series = series_by_key.get((run_id, metric)) if isinstance(metric, str) else None
+            if series is None:
                 entry.update(status='unsupported', reason='No mapped recording/metric for this signal')
                 results.append(entry)
                 continue
-            if any(w.get('kind', 'external_interval_mean') not in {'interval_mean', 'external_interval_mean'} for _, w in rows):
+            if not series.supports_means:
                 entry.update(status='unsupported', reason='Event means require interval-mean semantics; adapt other estimands explicitly')
                 results.append(entry)
                 continue
-            rows.sort(key=lambda pair: pair[1]['start_s'])
+            first = series.rows[0][1]
+            if 'threshold' in signal:
+                # validate_windows already enforces one measurement and direction per run/metric.
+                contract = (measurement_signature(first), first['direction'])
+                first_run, expected = threshold_contracts.setdefault(signal['id'], (run_id, contract))
+                if contract != expected:
+                    raise ValueError(
+                        f"Shared threshold for signal {signal['id']!r} requires matching measurement definition, "
+                        f"unit and direction across recordings {first_run!r} and {run_id!r}. "
+                        "Normalize compatible measurements upstream or use separate signal IDs and thresholds.")
             clock = signal['relative_clock_uncertainty_s']
             if clock is not None:
                 clock = finite_number(clock, 'clock uncertainty')
@@ -146,8 +233,8 @@ def analyze(request, data):
                     raise ValueError('Clock uncertainty cannot be negative')
             uncertainty = None if clock is None or a_unc is None else float(clock + a_unc)
             # All mapped signals must already use the declared common anchor coordinate.
-            before = phase_summary(rows, anchor+pre[0], anchor+pre[1], split_policy, anchor)
-            after = phase_summary(rows, anchor+post[0], anchor+post[1], split_policy, anchor)
+            before = series.phase(anchor, pre, split_policy)
+            after = series.phase(anchor, post, split_policy)
             phase_order = uncertainty is not None and pre[1] <= -uncertainty and post[0] >= uncertainty
             delta = after['value'] - before['value'] if before['value'] is not None and after['value'] is not None else None
             if delta is None:
@@ -156,8 +243,8 @@ def analyze(request, data):
                 entry['contrast_status'] = 'complete' if before['coverage'] == after['coverage'] == 1. else 'partial'
                 interpretation = ('event-relative descriptive contrast' if phase_order
                                   else 'nominal alignment only; phase ordering not established')
-            entry.update(recording_id=run_id, metric=signal['metric'], unit=rows[0][1]['unit'],
-                         direction=rows[0][1]['direction'], pre=before, post=after,
+            entry.update(recording_id=run_id, metric=metric, unit=first['unit'],
+                         direction=first['direction'], pre=before, post=after,
                          delta=delta,
                          alignment_status='bounded' if uncertainty is not None else 'unknown',
                          combined_uncertainty_s=uncertainty, phases_separated_from_uncertain_anchor=phase_order,
@@ -170,6 +257,7 @@ def analyze(request, data):
                 if direction not in {'below', 'above'}:
                     raise ValueError('bad_direction must be below or above')
                 horizon = anchor + post[1]
+                rows = series.candidates(anchor, horizon)
                 followup, gaps, right_censored = threshold_followup(rows, anchor, horizon)
                 followup_status = followup['status']
                 candidate, previous_end, onset = None, None, None
@@ -202,7 +290,7 @@ def analyze(request, data):
                             'gaps': gaps, 'onset_window': onset, 'lag_bounds_s': None,
                             'followup': followup, 'right_censored': right_censored,
                             'scope': 'First sustained threshold excursion in observed follow-up; not necessarily a response to the anchor.'}
-                prior = next((r for _, r in reversed(rows) if onset and r['start_s'] < onset['window_start_s']), None)
+                prior = series.predecessor(onset['window_start_s']) if onset else None
                 prior_bad = (prior is None or not same_time(prior['end_s'], onset['window_start_s'])
                              or prior['value'] is None or prior['coverage'] < 1
                              or (prior['value'] < threshold if direction == 'below' else prior['value'] > threshold))
@@ -226,6 +314,7 @@ def analyze(request, data):
             results.append(entry)
     declared_units = len({e['unit_id'] for e in request['events']})
     return {'schema_version': 1, 'configuration': request, 'event_signal_results': results,
+            'contrast_support': contrast_support(results),
             'n_independent_units': declared_units, 'n_declared_independent_units': declared_units,
             'n_units_with_contrast': len({r['unit_id'] for r in results if r['contrast_status'] != 'not_assessable'}),
             'n_units_with_threshold_followup': len({r['unit_id'] for r in results

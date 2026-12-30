@@ -19,7 +19,7 @@ class ReaderEditionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.report = fixture(self.root)
         image = self.root / 'phase.svg'
         image.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><text x="4" y="30">Synthetic 12.125</text></svg>', encoding='utf-8')

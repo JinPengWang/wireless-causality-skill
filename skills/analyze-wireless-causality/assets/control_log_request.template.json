@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "path": "REPLACE_TABLE.csv",
+      "columns": {
+        "unit_id": "REPLACE_INDEPENDENT_UNIT_COLUMN",
+        "episode_id": "REPLACE_OPPORTUNITY_COLUMN",
+        "control": "REPLACE_CONTROL_COLUMN",
+        "event": "REPLACE_EVENT_CODE_COLUMN",
+        "time": "REPLACE_TIMESTAMP_COLUMN"
+      },
+      "clock_id": "REPLACE_REVIEWED_CLOCK_AND_ORIGIN",
+      "time_unit": "REPLACE_TIME_UNIT",
+      "uncertainty": null,
+      "stage_map": {
+        "REPLACE_ONSET_CODE": "degradation",
+        "REPLACE_INPUT_CODE": "input_available",
+        "REPLACE_ELIGIBILITY_CODE": "eligible",
+        "REPLACE_DECISION_CODE": "decision",
+        "REPLACE_APPLIED_CODE": "effective",
+        "REPLACE_REPORT_CODE": "reported",
+        "REPLACE_RECOVERY_CODE": "recovery",
+        "REPLACE_SERVICE_DEADLINE_CODE": "deadline"
+      },
+      "mapping_basis": "REPLACE_EVENT_DICTIONARY_VERSION_LOCATOR_AND_TIME_BASIS"
+    }
+  ],
+  "budgets": {
+    "REPLACE_EXACT_CONTROL_VALUE": {
+      "decision": {"limit_s": null, "basis": "REPLACE_DECISION_LIMIT_LOCATION"},
+      "actuation": {"limit_s": null, "basis": "REPLACE_ACTUATION_LIMIT_LOCATION"},
+      "response": {"limit_s": null, "basis": "REPLACE_RESPONSE_LIMIT_LOCATION"}
+    }
+  }
+}

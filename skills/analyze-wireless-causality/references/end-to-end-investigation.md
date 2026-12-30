@@ -2,11 +2,13 @@
 
 Start from the requested outcome and decision. A throughput dip, stable plateau, jitter, slow convergence or device contrast is a possible phenomenon, not an assumed finding. Preserve ordinary and counterexample runs alongside anomalies. Use the same population definitions, eligibility rules and statistical policies for every compared device; explain justified deviations.
 
+Combine observations with system knowledge and context to give the current engineering interpretation and its reasons. The [diagnostic workflow](diagnostic-workflow.md) allows useful qualitative judgments without new calculations; [mechanism reasoning](mechanism-reasoning.md) helps follow the relevant supply, service, waiting, resource and feedback relationships. Select branches that matter to the requested decision rather than completing a fixed cause inventory.
+
 ## Map the measured path
 
 Describe offered traffic, sender, host stack, wired interfaces/path, AP or bridge, wireless link, peer, receiver and measurement locations as applicable. Separate traffic direction and control/acknowledgement direction. Compare measurements at their actual layer and endpoint. PHY rate, observed air-interface bytes, application goodput and offered load are not interchangeable.
 
-Use a run-specific capability/competition table. The following rows are prompts for checking available evidence, not mandatory sensors or diagnostic rules:
+Use a run-specific capability/competition table when it helps compare explanations. The following rows are prompts for checking available evidence, not mandatory sensors or diagnostic rules:
 
 | Explanation family | Useful discriminators when measured | Alternatives and common ambiguities |
 |---|---|---|
@@ -17,11 +19,11 @@ Use a run-specific capability/competition table. The following rows are prompts 
 | Transport / feedback | RTT, congestion/recovery evidence, loss accounting, pacing and acknowledgements | Transport symptoms do not alone locate the loss or prove wireless causation |
 | Measurement / timing | Capture completeness, counter semantics, endpoint clocks, decoding and window boundaries | Missing observations, duplicated frames and uncertain alignment can manufacture apparent loss or response order |
 
-For each family record `available`, `conditional` or `unavailable`, inspected evidence, consistency with the phenomenon, counterevidence, and the next discriminating measurement. An unmeasured layer is unknown, not healthy. Do not require all measurements before doing useful analysis. Choose follow-up checks by how well they distinguish remaining explanations and by their practical cost.
+For inspected branches, record the relevant capability as `available`, `conditional` or `unavailable`, the evidence and reasoning, material counterevidence, and a next discriminating measurement if useful. A complete table is not a prerequisite for judgment. An unmeasured layer is unknown, not healthy. Do not require all measurements before doing useful analysis. Choose follow-up checks by how well they could change the decision and by their practical cost.
 
 ## Plan checks for selected diagnostic questions
 
-After an exploratory pass identifies a phenomenon worth diagnosing, connect the next calculations to competing predictions. Reuse `investigation.method_selection_rationale` and `investigation.validation_plan` in the run manifest; a short table or list is sufficient. This is for selected diagnostic questions, not a prerequisite for field explanations, descriptive comparisons or initial exploration. Keep open exploration possible rather than inventing a mechanism for every calculation.
+After an exploratory pass identifies a phenomenon worth diagnosing, decide whether further work could materially improve the explanation or action. Existing evidence review, case comparison and quantitative calculation are options. For selected follow-up checks, connect the method to competing predictions. Reuse `investigation.method_selection_rationale` and `investigation.validation_plan` in the run manifest; a short table or list is sufficient. This is not a prerequisite for engineering judgments, field explanations, descriptive comparisons or initial exploration. Keep open exploration possible rather than inventing a mechanism for every calculation.
 
 For a useful check, record:
 
@@ -54,7 +56,11 @@ Per event and signal, retain duration-weighted pre/post interval means, observed
 
 Treat differences at the level of floating-point rounding as the same time boundary. Gaps larger than that precision break continuity. Use a local clock origin when absolute timestamps cannot resolve the relevant intervals. `contrast_status` distinguishes complete, partial and unassessable pre/post support. Report `n_units_with_contrast` or `n_units_with_threshold_followup` for the analysis used, alongside the declared count. The legacy `n_independent_units` field counts declarations.
 
-If an uncertainty is unknown, report nominal alignment only. With known anchor and relative clock bounds, propagate their sum conservatively; check whether both comparison phases are separated from the uncertain anchor. Do not interpret an unresolved ordering as measured response latency.
+The top-level `n_units_with_contrast` counts units with **any** signal contrast. Use `contrast_support.by_signal` for individual denominators, `by_event` for missing signals and `joint` when the claim needs every requested signal on the same event. Joint support is partial when all contrasts exist but some lack full coverage. Distinct units can occur in several categories across events. Check shared time support separately, especially with partial coverage. Run the relevant signal subset for a narrower path claim.
+
+One signal's shared threshold requires consistent measurement signature, unit and direction across mapped interval means. Normalize upstream after establishing comparability or separate the signals. Threshold-free descriptions retain their individual meanings.
+
+If an uncertainty is unknown, report nominal alignment only. With known anchor and relative clock bounds, propagate their sum conservatively and check whether both comparison phases are separated from the uncertain anchor. Do not interpret an unresolved ordering as measured response latency. For control decisions and actual application times, use [adaptive control diagnosis](adaptive-control-diagnosis.md).
 
 An optional signal threshold, bad direction and hold duration locate sustained threshold-classified intervals. Record the onset window, gaps and left/gap censoring. A bounded transition requires a fully observed healthy bin ending at the start of the first abnormal bin, including when that boundary is the anchor. After a gap, retain the first observed abnormal bin and leave its transition lag unknown. Timing bounds describe threshold-bin classification. No observed crossing within follow-up is not evidence that a mechanism never acted.
 
@@ -66,23 +72,23 @@ Use `detect_events.py` for excursion duration, deficit and sustained recovery/ce
 
 ## Candidate record
 
-Every mechanism candidate must state:
+For material mechanism explanations, make the following reasoning clear in existing prose or candidate fields; do not create a new form or require a fresh calculation:
 
 1. The phenomenon(s) and scope it explains.
-2. A falsifiable expected observation, including timing only where identifiable.
+2. The process that could explain the observations and what would weaken that interpretation, including timing only where identifiable.
 3. Its strongest alternative explanation.
 4. Current support and the strongest existing counterevidence, including cases without the symptom.
-5. The next check that can distinguish the explanations, and what result would weaken each one.
+5. A next discriminating check when it could change the decision, or the reason existing evidence is adequate for the current scoped judgment.
 
-A high retry count, a rate plateau, an AP difference or a successful optimization is task-specific evidence. Do not turn it into a universal diagnosis threshold, device ranking or prescribed optimization. Report a useful narrowed candidate set when identification is not possible, together with the relation exploration and discriminating checks actually completed.
+A high retry count, a rate plateau, an AP difference or a successful optimization is task-specific evidence. Do not turn it into a universal diagnosis threshold, device ranking or prescribed optimization. When effect identification is not possible, still give the best justified engineering interpretation or narrowed explanations and their reasons. State what remains unresolved and distinguish existing evidence review from calculations actually completed.
 
 ## Connect checks to results and requested actions
 
-For high-priority candidates, make the executed check, located result and remaining explanation branch easy to follow. Reuse `support`, `counterevidence`, `evidence[].supports` and `next_test`. An evidence JSON pointer such as `/checks/wired_baseline` must point to the actual check result in the hashed artifact; a whole-file/root pointer establishes only file scope. Use the execution labels `planned`, `executed`, `partial`, `unsupported` or `failed` in the result/prose as appropriate, without changing the candidate's evidence-status enum. A detailed future experiment is still planned.
+For high-priority explanations, make the basis for the preference and remaining uncertainty easy to follow. Reuse `support`, `counterevidence`, `evidence[].supports`, `priority_reason` and `next_test`. Existing observations and mechanism reasoning need no invented check. When a check was executed, retain its located result. An evidence JSON pointer such as `/checks/wired_baseline` must point to the actual check result in the hashed artifact; a whole-file/root pointer establishes only file scope. Use the execution labels `planned`, `executed`, `partial`, `unsupported` or `failed` in the result/prose as appropriate, without changing the candidate's evidence-status enum. A detailed future experiment is still planned.
 
 Use stable check IDs in the plan and result records so the candidate can cite the actual check through its existing evidence references. Update the plan after execution rather than replacing the original prediction with the observed result. A successfully computed association may have no discriminating value; record that outcome without upgrading a mechanism. Several candidates may legitimately share background evidence, but their `supports` text and specific check links must state what that shared result establishes for each one.
 
-Group the symptom, main result or figure, and changed candidate assessment in the same reader section. Summarize which executed check shifted the priority, an informative case that disagreed, and the remaining discriminating check if useful. Link the named check to its exact result. Retain the complete path map and validation plan in the linked run records.
+Group the symptom, main evidence or figure, and current engineering assessment in the same reader section. Summarize which observations, mechanism reasoning or executed check shaped the priority, a material disagreement, and the remaining discriminating check if useful. Link any named executed check to its exact result. Retain the relevant path map and any validation plan in the linked run records.
 
 Illustrative candidate wording (replace with actual evidence; this is not an executed experiment):
 

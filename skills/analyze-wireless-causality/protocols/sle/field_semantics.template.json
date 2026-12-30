@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "id": "REPLACE_SLE_LOG_FORMAT_AND_FIRMWARE_VERSION",
+  "applicability": "REPLACE_SUPPORTED_SLE_FORMAT_VERSION_DEVICE_ROLE_AND_UNCONFIRMED_ASSUMPTIONS",
+  "references": [
+    {
+      "id": "manual",
+      "path": "REPLACE_AUTHORIZED_SLE_FIELD_DEFINITION_SOURCE",
+      "sha256": "REPLACE_SHA256"
+    }
+  ],
+  "fields": [
+    {
+      "id": "link_handle",
+      "columns": ["REPLACE_EXACT_LINK_HANDLE_COLUMN"],
+      "meaning": "REPLACE_CONNECTION_OR_LINK_HANDLE_DEFINITION_DISTINCT_FROM_PHYSICAL_DEVICE_ID",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "link_identity",
+      "missing_values": [],
+      "limitations": [
+        "Link handles may reset or be reassigned across reconnects; do not equate with physical device identity without verified mapping.",
+        "REPLACE_SOURCE_SPECIFIC_ENCODING_AND_SCOPE_LIMITS"
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "physical_device_id",
+      "columns": ["REPLACE_EXACT_PHYSICAL_DEVICE_ID_COLUMN"],
+      "meaning": "REPLACE_PHYSICAL_ENDPOINT_OR_PEER_IDENTITY_DEFINITION",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "physical_entity_identity",
+      "missing_values": [],
+      "limitations": [
+        "Verify whether the identifier represents local host, peer primary, or secondary endpoint.",
+        "REPLACE_SOURCE_SPECIFIC_IDENTITY_LIMITS"
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "interval_delivered_bytes",
+      "columns": ["REPLACE_EXACT_INTERVAL_BYTES_COLUMN"],
+      "meaning": "REPLACE_BYTES_DELIVERED_PER_STATISTICAL_INTERVAL_DISTINCT_FROM_AUDIO_BITRATE",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "interval_delivery_volume",
+      "missing_values": [],
+      "limitations": [
+        "Unresolved unit or statistical interval prevents converting byte counts to throughput; print spacing does not establish the statistical window.",
+        "Keep distinct from codec/media target bitrate and raw PHY rate."
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "audio_media_bitrate",
+      "columns": ["REPLACE_EXACT_AUDIO_BITRATE_COLUMN"],
+      "meaning": "REPLACE_MEDIA_OR_AUDIO_CODEC_BITRATE_DEFINITION_DISTINCT_FROM_INTERVAL_BYTES",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "media_bitrate",
+      "missing_values": [],
+      "limitations": [
+        "Confirm whether values represent configured target bitrate, negotiated codec mode, or measured stream rate, and confirm unit (bit/s vs kbit/s).",
+        "A bitrate decrease may reflect protective adaptation or source load change rather than RF collapse."
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "timeout_flush_count",
+      "columns": ["REPLACE_EXACT_TIMEOUT_FLUSH_COUNT_COLUMN"],
+      "meaning": "REPLACE_EXPIRED_OR_FLUSHED_PACKET_COUNT_DEFINITION",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "expiry_or_flush_count",
+      "missing_values": [],
+      "limitations": [
+        "Confirm whether this field is a cumulative counter (with wrap/reset rules) or a per-interval delta, and verify whether it counts packets, frames, or SDU flushes.",
+        "Link flushes alone do not establish audio playout interruption without receiver buffer/playout evidence."
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "tx_power_index",
+      "columns": ["REPLACE_EXACT_TX_POWER_INDEX_COLUMN"],
+      "meaning": "REPLACE_TX_POWER_INDEX_OR_LEVEL_DEFINITION_REQUESTED_VS_APPLIED",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "tx_power_control_state",
+      "missing_values": [],
+      "limitations": [
+        "An ordinal power index or code is not automatically physical dBm; keep unit null until a verified lookup table confirms conversion.",
+        "Distinguish requested vs applied power and local vs peer transmitter; observed maximum does not prove hardware or policy cap."
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "rf_band_state",
+      "columns": ["REPLACE_EXACT_RF_BAND_COLUMN"],
+      "meaning": "REPLACE_ACTIVE_RF_BAND_ENUM_OR_IDENTIFIER_DEFINITION",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "cross_band_rf_state",
+      "missing_values": [],
+      "limitations": [
+        "Keep cross-band state distinct from in-band channel/hopping updates and PHY rate changes.",
+        "Verify whether the reported band reflects requested target or confirmed effective band."
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "rf_channel_hopping_map",
+      "columns": ["REPLACE_EXACT_CHANNEL_OR_HOPPING_MAP_COLUMN"],
+      "meaning": "REPLACE_IN_BAND_CHANNEL_SET_OR_HOPPING_MAP_DEFINITION",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "in_band_channel_hopping_state",
+      "missing_values": [],
+      "limitations": [
+        "Confirm bit order, channel numbering basis, and whether the field captures requested map update, active hopping map, or instantaneous channel.",
+        "Do not conflate band-wide scan averages with active-channel exposure."
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "rssi_observation",
+      "columns": ["REPLACE_EXACT_RSSI_COLUMN"],
+      "meaning": "REPLACE_RECEIVED_SIGNAL_STRENGTH_OBSERVER_AND_DIRECTION_DEFINITION",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "rf_signal_strength",
+      "missing_values": [],
+      "limitations": [
+        "Verify observer endpoint, link direction, scaling factor (e.g. dBm vs scaled integer), and missing/sentinel codes before numerical comparison.",
+        "Do not subtract an unverified interference field from RSSI to infer SINR."
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    },
+    {
+      "id": "interference_observation",
+      "columns": ["REPLACE_EXACT_INTERFERENCE_OR_NOISE_COLUMN"],
+      "meaning": "REPLACE_CHANNEL_INTERFERENCE_OR_NOISE_SOURCE_DEFINITION",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "rf_interference_indicator",
+      "missing_values": [],
+      "limitations": [
+        "Verify exact source unit, measurement bandwidth, observer endpoint, and whether values represent instantaneous scan or aggregated window summary.",
+        "Never subtract from RSSI unless identical units, bandwidth, observer, direction, and time support are verified."
+      ],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SECTION_SHEET_OR_ROW_LOCATOR"}
+      ]
+    }
+  ]
+}

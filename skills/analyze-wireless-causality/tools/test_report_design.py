@@ -67,9 +67,9 @@ class ReportDesignTests(unittest.TestCase):
             self.assertEqual(verify.call_count, 1)
 
     def setUp(self):
-        self.base = Path(tempfile.gettempdir())
+        self.base = Path(tempfile.gettempdir()).resolve()
         self.temp = tempfile.TemporaryDirectory(dir=self.base)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.report = fixture(self.root)
 
     def tearDown(self):

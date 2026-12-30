@@ -7,18 +7,39 @@ from common import (finite_number, known_identity, measurement_signature, read_j
                     same_time, source_paths, validate_windows, write_json, ensure_output_safe)
 
 
+def _exact_prefix_sums(values):
+    """Shewchuk-exact running prefix sums in O(N), matching math.fsum(values[:i+1])."""
+    partials = []
+    prefix = []
+    for x in values:
+        i = 0
+        for y in partials:
+            if abs(x) < abs(y):
+                x, y = y, x
+            hi = x + y
+            lo = y - (hi - x)
+            if lo:
+                partials[i] = lo
+                i += 1
+            x = hi
+        partials[i:] = [x]
+        prefix.append(math.fsum(partials))
+    return prefix
+
+
 def weighted_quantile(values, weights, q):
     order = np.argsort(values)
     v = np.asarray(values)[order]
     w = np.asarray(weights)[order].tolist()
-    total = math.fsum(w)
+    prefix = _exact_prefix_sums(w)
+    total = prefix[-1]
     # A jump at the requested probability is inclusive. Subtracting decimal
     # time endpoints can put its weight a few floating-point steps short.
     target = q * total - 4 * math.ulp(total)
     left, right = 0, len(w) - 1
     while left < right:
         mid = (left + right) // 2
-        if math.fsum(w[:mid + 1]) >= target:
+        if prefix[mid] >= target:
             right = mid
         else:
             left = mid + 1

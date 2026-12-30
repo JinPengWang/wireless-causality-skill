@@ -10,7 +10,11 @@ A measurement specifies: name, layer, direction, physical/statistical unit, valu
 
 For packets, record whether a row is an MPDU, MSDU, aggregate, control frame, application interval or another object. Frame length, payload length and successfully delivered bytes are not interchangeable. Do not count the same payload once per retransmission or once at multiple observation points.
 
+For mechanism reasoning, distinguish the observer, measured entity and target outcome. Ask whether a signal describes offered work, service, waiting, a control response or a consequence, and whether it is measured directly, derived or a conditional proxy. These are contextual reasoning roles, not new required fields or automatic cause labels. A reduced upstream output can reflect downstream feedback; several derived metrics can describe one underlying change. Use the actual topology and measurement meaning to assess those possibilities. See [mechanism reasoning](mechanism-reasoning.md).
+
 ## Adapter responsibilities
+
+For repeated field interpretation, use [field semantic adaptation](field-semantics.md) to keep source-backed definitions, applicability and unknowns beside an explicit table mapping. The optional helper reports actual field availability; it does not establish semantic truth or replace this measurement contract. Preserve the distinction between reporting cadence, statistical interval, counter resolution and analysis grid.
 
 Implement only source-specific reading, decoding, mapping and normalization. Declare:
 

@@ -1,24 +1,30 @@
 """Detect threshold excursions with explicit recovery and censoring states."""
 import argparse
 import math
-from common import (ensure_output_safe, finite_number, read_json, same_time, source_paths,
-                    validate_windows, write_json)
+from common import (ensure_output_safe, expand_row_ranges, finite_number, read_json, same_time,
+                    source_paths, validate_windows, write_json)
 
 
-def detect(rows, threshold, bad_direction, min_duration_s, min_coverage, recovery_hold_s):
+def detect(rows, threshold, bad_direction, min_duration_s, min_coverage, recovery_hold_s,
+           *, allow_partial_coverage=False):
     threshold = finite_number(threshold, 'threshold')
     min_duration_s = finite_number(min_duration_s, 'min_duration_s', positive=True)
     recovery_hold_s = finite_number(recovery_hold_s, 'recovery_hold_s', positive=True)
     min_coverage = finite_number(min_coverage, 'min_coverage', positive=True)
+    if type(allow_partial_coverage) is not bool:
+        raise ValueError('allow_partial_coverage must be boolean')
     if bad_direction not in {'below', 'above'} or min_coverage > 1:
         raise ValueError('Invalid direction or coverage policy')
     rows = sorted(validate_windows(rows), key=lambda r: r['start_s'])
     if len({(r['run_id'], r['metric'], r['direction']) for r in rows}) != 1:
         raise ValueError('Select one run, metric and direction')
     def valid(row):
-        # Partial coverage does not locate the gap, so cannot establish continuity.
-        return (row['value'] is not None and row['coverage'] >= min_coverage
-                and math.isclose(row['coverage'], 1., rel_tol=1e-9, abs_tol=1e-12))
+        if row['value'] is None or row['coverage'] < min_coverage:
+            return False
+        if allow_partial_coverage:
+            return True
+        # Strict mode: partial coverage does not locate the gap, so cannot establish continuity.
+        return math.isclose(row['coverage'], 1., rel_tol=1e-9, abs_tol=1e-12)
     def bad(row):
         return valid(row) and (row['value'] < threshold if bad_direction == 'below' else row['value'] > threshold)
     def adjacent(left, right):
@@ -56,7 +62,10 @@ def detect(rows, threshold, bad_direction, min_duration_s, min_coverage, recover
                 k += 1
             integral = sum(abs(r['value'] - threshold) * (r['end_s'] - r['start_s']) for r in rows[first:j])
             finite_number(integral, 'integrated excursion')
-            events.append({'run_id': rows[i]['run_id'], 'metric': rows[i]['metric'], 'direction': rows[i]['direction'],
+            source_rows = sorted({n for r in rows[first:j] for n in expand_row_ranges(r.get('source_rows', []))})
+            partial_included = sum(not math.isclose(r['coverage'], 1., rel_tol=1e-9, abs_tol=1e-12)
+                                   for r in rows[first:j])
+            event_record = {'run_id': rows[i]['run_id'], 'metric': rows[i]['metric'], 'direction': rows[i]['direction'],
                            'unit': rows[i]['unit'], 'integrated_excursion_unit': rows[i]['unit'] + '*s',
                            'start_s': rows[first]['start_s'], 'end_s': rows[j - 1]['end_s'], 'duration_s': duration,
                            'onset_observed': previous_ok, 'end_observed': first_acceptable,
@@ -66,10 +75,14 @@ def detect(rows, threshold, bad_direction, min_duration_s, min_coverage, recover
                            'recovery_followup_end_s': end, 'recovery_stop_reason': reason,
                            'threshold': threshold, 'threshold_direction': bad_direction,
                            'integrated_excursion': integral,
-                           'source_rows': sorted({n for r in rows[first:j] for n in r.get('source_rows', [])}),
+                           'source_rows': source_rows,
                            'source_windows': [{k: r.get(k) for k in ['start_s', 'end_s', 'source_path', 'source_sheet', 'source_rows']}
                                               for r in rows[first:j]],
-                           'interpretation': 'A contiguous abnormal excursion. A relapse starts another excursion; only recovery_status=observed establishes sustained recovery.'})
+                           'interpretation': 'A contiguous abnormal excursion. A relapse starts another excursion; only recovery_status=observed establishes sustained recovery.'}
+            if allow_partial_coverage:
+                event_record['continuity_mode'] = 'partial_coverage_threshold'
+                event_record['partial_windows_included'] = partial_included
+            events.append(event_record)
         i = j
     return events
 
@@ -83,18 +96,36 @@ def main():
     p.add_argument('--min-duration-s', type=float, required=True)
     p.add_argument('--recovery-hold-s', type=float, required=True)
     p.add_argument('--min-coverage', type=float, default=.8)
+    p.add_argument('--allow-partial-coverage', action='store_true',
+                   help='Allow windows with coverage >= min-coverage (rather than strictly 1.0) in continuity checks.')
     a = p.parse_args()
     q = read_json(a.windows)
     inputs = [a.windows] + source_paths(q)
     ensure_output_safe(a.output, inputs, '.json')
     rows = [r for r in q['windows'] if (r['run_id'], r['metric'], r['direction']) == (a.run_id, a.metric, a.direction)]
-    events = detect(rows, a.threshold, a.bad_direction, a.min_duration_s, a.min_coverage, a.recovery_hold_s)
-    partial = sum(finite_number(r['coverage'], 'coverage') < 1 - 1e-9 for r in rows)
-    write_json(a.output, {'events': events, 'partial_windows_excluded_from_continuity': partial,
-                         'coverage_policy': 'Require fully observed windows for duration and sustained recovery.',
-                         'policy': {'threshold': a.threshold, 'bad_direction': a.bad_direction,
-                                    'min_duration_s': a.min_duration_s, 'min_coverage': a.min_coverage,
-                                    'recovery_hold_s': a.recovery_hold_s}}, inputs)
+    events = detect(rows, a.threshold, a.bad_direction, a.min_duration_s, a.min_coverage, a.recovery_hold_s,
+                    allow_partial_coverage=a.allow_partial_coverage)
+    if a.allow_partial_coverage:
+        partial_excluded = sum(
+            0 < finite_number(r['coverage'], 'coverage') < a.min_coverage
+            for r in rows
+        )
+    else:
+        partial_excluded = sum(finite_number(r['coverage'], 'coverage') < 1 - 1e-9 for r in rows)
+    policy = {'threshold': a.threshold, 'bad_direction': a.bad_direction,
+              'min_duration_s': a.min_duration_s, 'min_coverage': a.min_coverage,
+              'recovery_hold_s': a.recovery_hold_s,
+              'continuity_mode': 'partial_coverage_threshold' if a.allow_partial_coverage else 'strict_full',
+              'effective_min_coverage': a.min_coverage if a.allow_partial_coverage else 1.0}
+    if not a.allow_partial_coverage and a.min_coverage < 1.0:
+        policy['min_coverage_note'] = ('Strict continuity requires full window coverage (1.0); '
+                                       'pass --allow-partial-coverage to evaluate windows down to min_coverage.')
+    coverage_policy = (f'Allow windows with coverage >= {a.min_coverage} for duration and recovery checks; '
+                       'gaps inside partial windows remain unlocated.'
+                       if a.allow_partial_coverage else
+                       'Require fully observed windows for duration and sustained recovery.')
+    write_json(a.output, {'events': events, 'partial_windows_excluded_from_continuity': partial_excluded,
+                         'coverage_policy': coverage_policy, 'policy': policy}, inputs)
 
 
 if __name__ == '__main__':

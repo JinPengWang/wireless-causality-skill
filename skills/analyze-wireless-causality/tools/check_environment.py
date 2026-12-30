@@ -13,13 +13,16 @@ from check_report_layout import find_browser
 DEPENDENCIES = {
     'html': (),
     'snapshot': (),
+    'images': ('Pillow',),
     'workbook': ('openpyxl',),
+    'parquet': ('pyarrow',),
     'statistics': ('numpy',),
     'plots': ('numpy', 'matplotlib'),
     'tigramite': ('tigramite',),
     'browser': ('websocket-client',),
     'pdf': ('websocket-client',),
 }
+MODULE_MAP = {'websocket-client': 'websocket', 'Pillow': 'PIL'}
 BROWSER_CAPABILITIES = {'browser', 'pdf'}
 MINIMUM_PYTHON = (3, 9)
 
@@ -34,7 +37,7 @@ def module_is_discoverable(name):
 def inspect_environment(browser):
     python_supported = sys.version_info[:2] >= MINIMUM_PYTHON
     packages = {}
-    for name in ('numpy', 'pandas', 'scipy', 'openpyxl', 'matplotlib', 'tigramite', 'websocket-client'):
+    for name in ('numpy', 'pandas', 'scipy', 'openpyxl', 'matplotlib', 'Pillow', 'pyarrow', 'tigramite', 'websocket-client'):
         try:
             packages[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -42,7 +45,7 @@ def inspect_environment(browser):
 
     dependencies = {}
     for name in dict.fromkeys(name for group in DEPENDENCIES.values() for name in group):
-        module = 'websocket' if name == 'websocket-client' else name
+        module = MODULE_MAP.get(name, name)
         discovered = module_is_discoverable(module)
         dependencies[name] = {'module': module, 'module_discoverable': discovered, 'version': packages[name],
                               'available': discovered and (name != 'websocket-client' or packages[name] is not None)}
@@ -72,7 +75,8 @@ def inspect_environment(browser):
         elif capability == 'tigramite':
             entry['scope'] = 'Optional package discovery only. The selected external adapter and test were not checked.'
         elif not names:
-            entry['scope'] = ('Standard library core. Verifying XLSX evidence also requires workbook support. '
+            entry['scope'] = ('Standard library core. Verifying XLSX evidence requires workbook support; '
+                              'verifying raster PNG/JPEG/WebP figures requires images (Pillow) support. '
                               'The specific ledger and workflow were not checked.')
         capabilities[capability] = entry
     return {'executable': sys.executable, 'prefix': sys.prefix, 'python': sys.version,

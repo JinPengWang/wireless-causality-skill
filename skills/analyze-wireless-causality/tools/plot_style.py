@@ -6,8 +6,11 @@ from matplotlib import rc_context, font_manager
 
 def context(theme):
     available = {f.name for f in font_manager.fontManager.ttflist}
-    preferred = ['Microsoft YaHei', 'Noto Sans CJK SC']+theme['font_families']+['DejaVu Sans']
-    fonts = list(dict.fromkeys(f for f in preferred if f in available))
+    preferred = [
+        'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans CJK TC',
+        'WenQuanYi Zen Hei', 'WenQuanYi Micro Hei', 'Droid Sans Fallback',
+    ] + list(theme['font_families']) + ['DejaVu Sans']
+    fonts = list(dict.fromkeys(f for f in preferred if f in available)) or ['DejaVu Sans']
     return rc_context({'font.family': fonts, 'font.size': theme['plot_font_pt'],
                        'axes.titlesize': theme['plot_font_pt'], 'axes.labelsize': theme['plot_font_pt'],
                        'legend.fontsize': theme['plot_font_pt']-1, 'axes.labelcolor': theme['text_color'],

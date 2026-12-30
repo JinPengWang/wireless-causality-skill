@@ -3,29 +3,42 @@ import argparse
 import math
 from collections import defaultdict
 from pathlib import Path
-from common import (finite_number, grid_position, number, read_json, require_keys, sha256,
-                    table_rows, write_json, ensure_output_safe, measurement_signature)
+from common import (canonical_path, compress_row_ranges, finite_number, grid_position, number,
+                    read_json, require_keys, resolve_configured_path, sha256,
+                    source_paths, write_json, ensure_output_safe, measurement_signature)
+from field_semantics import SourceSelection
 
 META = {'run_id', 'entity', 'direction', 'condition', 'pair_id'}
 KINDS = {'interval_mean', 'interval_amount', 'ratio', 'event_mean', 'event_sum', 'event_count', 'event_fraction'}
 
 
-def build(request):
+def build(request, base=None):
     require_keys(request, {'schema_version', 'window_s', 'sources'},
-                 {'schema_version', 'window_s', 'sources', 'max_windows'}, 'window request')
+                 {'schema_version', 'window_s', 'sources', 'max_windows', 'path_base', 'compact_source_rows'},
+                 'window request')
     if type(request['schema_version']) is not int or request['schema_version'] != 1:
         raise ValueError('Unsupported window request version')
+    path_base = request.get('path_base', 'cwd')
+    if path_base not in {'cwd', 'request_dir'}:
+        raise ValueError("path_base must be 'cwd' or 'request_dir'")
+    compact_rows = request.get('compact_source_rows', False)
+    if type(compact_rows) is not bool:
+        raise ValueError('compact_source_rows must be boolean')
     width = finite_number(request['window_s'], 'window_s', positive=True)
     budget = request.get('max_windows', 100000)
     if type(budget) is not int or budget < 1:
         raise ValueError('max_windows must be a positive integer')
     if not isinstance(request['sources'], list) or not request['sources']:
         raise ValueError('sources must be a nonempty list')
+    effective_base = Path.cwd() if path_base == 'cwd' or base is None else Path(base)
     out, provenance = [], []
     unique_sources, run_metadata = set(), {}
     for src in request['sources']:
         require_keys(src, {'path', 'metadata', 'time', 'metrics'},
-                     {'path', 'sheet', 'header_row', 'where', 'metadata', 'time', 'metrics', 'capture_complete'}, 'source')
+                     {'path', 'sheet', 'header_row', 'encoding', 'where', 'field_profile',
+                      'metadata', 'time', 'metrics', 'capture_complete'}, 'source')
+        resolved_path = resolve_configured_path(src['path'], request_dir=base, path_base=path_base)
+        resolved_src = dict(src, path=str(resolved_path))
         meta = src['metadata']
         require_keys(meta, META, META, 'metadata')
         if any(not isinstance(meta[k], str) or not meta[k].strip() for k in META):
@@ -48,14 +61,12 @@ def build(request):
             exposure = [finite_number(x, 'observation boundary') for x in exposure]
             if exposure[1] <= exposure[0] or type(src.get('capture_complete')) is not bool:
                 raise ValueError('Declare positive observation exposure and boolean capture_complete')
-        where = src.get('where', {})
-        if not isinstance(where, dict) or any(not isinstance(v, list) for v in where.values()):
-            raise ValueError('where must map exact column names to value lists')
+        selection = SourceSelection(resolved_src, base=effective_base)
         specs = src['metrics']
         if not isinstance(specs, list) or not specs:
             raise ValueError('metrics must be a nonempty list')
         normalized = []
-        required_columns = set(where) | {time['start']}
+        required_columns = {time['start']}
         if not event:
             required_columns.add(time['end'])
         for original in specs:
@@ -95,20 +106,17 @@ def build(request):
             normalized.append(spec)
         if any(not isinstance(f, str) or not f for f in required_columns):
             raise ValueError('All mapped headers must be nonempty strings')
-        before = sha256(src['path'])
+        before = sha256(resolved_path)
         def empty_bin():
             return {'num': 0., 'den': 0., 'coverage': 0., 'rows': [], 'invalid_rows': []}
         bins = defaultdict(lambda: defaultdict(empty_bin))
         previous_end = None
         lower = upper = None
-        selected = 0
         missing = defaultdict(int)
-        for rowno, row in table_rows(src['path'], src.get('sheet'), src.get('header_row', 1), required_columns):
-            if any(row[k] not in values for k, values in where.items()):
-                continue
-            selected += 1
-            start = finite_number(row[time['start']], 'time at source row ' + str(rowno)) * scale - origin
-            end = start if event else finite_number(row[time['end']], 'interval end') * scale - origin
+        for rowno, row in selection.rows(required_columns):
+            start = finite_number(row[time['start']], f"time {time['start']!r} at source row {rowno}") * scale - origin
+            end = start if event else finite_number(
+                row[time['end']], f"interval end {time['end']!r} at source row {rowno}") * scale - origin
             if not math.isfinite(start) or not math.isfinite(end):
                 raise ValueError('Normalized time overflow')
             if not event:
@@ -130,7 +138,7 @@ def build(request):
             for spec in normalized:
                 kind = spec['kind']
                 value = row.get(spec.get('column', ''))
-                if 'value_map' in spec:
+                if 'value_map' in spec and not (value is None and spec['column'] in selection.bindings):
                     value = spec['value_map'].get(str(value))
                 value = 1. if kind == 'event_count' else number(value)
                 num = number(row.get(spec.get('numerator', '')))
@@ -163,7 +171,7 @@ def build(request):
                     else:
                         b['num'] += value
                         b['den'] += 1
-        if selected == 0 and not event:
+        if selection.selected == 0 and not event:
             raise ValueError('Interval source selection is empty')
         lo, hi = exposure if event else (lower, upper)
         begin = math.floor(grid_position(lo, width))
@@ -191,33 +199,52 @@ def build(request):
                     value, status = None, 'insufficient_sample_support'
                 if value is not None and not math.isfinite(value):
                     raise ValueError('Metric arithmetic overflow')
+                stored_rows = compress_row_ranges(b['rows']) if compact_rows else b['rows']
+                stored_invalid = compress_row_ranges(b['invalid_rows']) if compact_rows else b['invalid_rows']
                 out.append({**meta, 'metric': spec['name'], 'unit': spec['unit'],
                             'start_s': idx * width, 'end_s': (idx + 1) * width, 'value': value, 'coverage': cov,
-                            'source_rows': b['rows'], 'invalid_source_rows': b['invalid_rows'],
-                            'source_path': str(Path(src['path']).resolve()), 'source_sheet': src.get('sheet'),
+                            'source_rows': stored_rows, 'invalid_source_rows': stored_invalid,
+                            'source_path': str(resolved_path), 'source_sheet': src.get('sheet'),
                             'kind': kind, 'aggregation_numerator': b['num'], 'aggregation_denominator': denominator,
                             'valid_observations': len(b['rows']), 'invalid_observations': len(b['invalid_rows']),
                             'scale': spec['scale'], 'definition': spec['definition'],
                             'measurement_id': spec.get('measurement_id'), 'status': status})
-        if sha256(src['path']) != before:
+        if sha256(resolved_path) != before:
             raise RuntimeError('Source changed during processing')
-        provenance.append({'path': str(Path(src['path']).resolve()), 'sha256': before, 'mapping': src,
-                           'selected_rows': selected, 'invalid_metric_rows': dict(missing)})
-    return {'schema_version': 1, 'window_s': width, 'sources': provenance, 'windows': out,
-            'limitations': ['Uniform splitting assumes uniform accrual within each source interval.',
-                           'Event exposure is declared capture time, not proof of observing every transmitted frame.',
-                           'Event means/fractions summarize valid observations; inspect excluded rows and sample support.']}
+        provenance.append({'path': str(resolved_path), 'sha256': before, 'mapping': src,
+                           'scanned_rows': selection.scanned, 'selected_rows': selection.selected,
+                           'valid_metric_rows': {m['name']: selection.selected - missing.get(m['name'], 0)
+                                                 for m in normalized},
+                           'invalid_metric_rows': dict(missing), **selection.provenance})
+    result = {'schema_version': 1, 'window_s': width, 'sources': provenance, 'windows': out,
+              'limitations': ['Uniform splitting assumes uniform accrual within each source interval.',
+                             'Event exposure is declared capture time, not proof of observing every transmitted frame.',
+                             'Event means/fractions summarize valid observations; inspect excluded rows and sample support.']}
+    if compact_rows:
+        result['source_rows_encoding'] = 'closed_ranges'
+    return result
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--request', required=True)
     p.add_argument('--output', required=True)
+    p.add_argument('--compact-json', action='store_true',
+                   help='Write minified JSON without indentation to reduce disk footprint for large window outputs.')
     a = p.parse_args()
-    req = read_json(a.request)
-    inputs = [a.request] + [s['path'] for s in req['sources']]
+    request_path = canonical_path(a.request)
+    request_hash = sha256(request_path)
+    req = read_json(request_path)
+    path_base = req.get('path_base', 'cwd')
+    inputs = [request_path] + [
+        resolve_configured_path(s['path'], request_dir=request_path.parent, path_base=path_base)
+        for s in req.get('sources', []) if isinstance(s, dict) and isinstance(s.get('path'), str)
+    ]
     ensure_output_safe(a.output, inputs, '.json')
-    write_json(a.output, build(req), inputs)
+    result = build(req, base=request_path.parent)
+    if sha256(request_path) != request_hash:
+        raise ValueError('Request changed during window construction')
+    write_json(a.output, result, inputs + source_paths({'sources': result['sources']}), compact=a.compact_json)
 
 
 if __name__ == '__main__':

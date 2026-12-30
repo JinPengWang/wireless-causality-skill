@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "path_base": "request_dir",
+  "source": {
+    "path": "REPLACE_CUMULATIVE_COUNTERS_TABLE.csv",
+    "encoding": "utf-8-sig"
+  },
+  "series_columns": [
+    "REPLACE_DEVICE_COLUMN",
+    "REPLACE_LINK_OR_STREAM_COLUMN"
+  ],
+  "time": {
+    "column": "REPLACE_TIMESTAMP_COLUMN",
+    "scale": null,
+    "origin": 0.0,
+    "max_gap_s": null
+  },
+  "counters": [
+    {
+      "column": "REPLACE_CUMULATIVE_TX_COLUMN",
+      "output_column": "tx_bytes_delta",
+      "rollover_policy": "mark_missing"
+    },
+    {
+      "column": "REPLACE_CUMULATIVE_PKT_COLUMN",
+      "output_column": "tx_packets_delta",
+      "bit_width": 32,
+      "rollover_policy": "wrap_unsigned",
+      "max_wrap_delta": null
+    }
+  ],
+  "carry_columns": [
+    "REPLACE_OPTIONAL_CONDITION_OR_RATE_COLUMN"
+  ]
+}

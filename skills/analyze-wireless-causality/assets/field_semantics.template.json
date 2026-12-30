@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "REPLACE_FORMAT_AND_DEFINITION_VERSION",
+  "applicability": "REPLACE_SUPPORTED_FORMAT_VERSION_AND_UNCONFIRMED_IMPLEMENTATION_ASSUMPTIONS",
+  "references": [
+    {
+      "id": "manual",
+      "path": "REPLACE_AUTHORIZED_DEFINITION_SOURCE",
+      "sha256": "REPLACE_SHA256"
+    }
+  ],
+  "fields": [
+    {
+      "id": "selected_field",
+      "columns": ["REPLACE_EXACT_SOURCE_COLUMN"],
+      "meaning": "REPLACE_SOURCE_BACKED_MEANING_OR_EXPLICITLY_UNRESOLVED_DEFINITION",
+      "unit": null,
+      "kind": null,
+      "direction": null,
+      "time_support": null,
+      "role": "REPLACE_RELEVANT_MEASUREMENT_ROLE",
+      "missing_values": [],
+      "limitations": ["REPLACE_VERSION_ENCODING_INTERVAL_AND_INTERPRETATION_LIMITS"],
+      "references": [
+        {"id": "manual", "locator": "REPLACE_EXACT_SHEET_CELL_RANGE_SECTION_OR_SOURCE_ROWS"}
+      ]
+    }
+  ]
+}

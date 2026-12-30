@@ -75,15 +75,23 @@ if ($installed.LinkType -ne 'Junction' -or $targets.Count -ne 1 -or (Normalize-P
     throw "The existing junction points elsewhere; nothing was replaced: $linkPath"
 }
 
-# Verify reusable files; private investigations stay in the source checkout.
-# Get-ChildItem does not follow nested junctions/symlinks during recursion.
-$files = @(Get-ChildItem -LiteralPath $source -Recurse -File -Force | Where-Object {
-    $relative = $_.FullName.Substring($source.Length + 1)
-    $relative -notmatch '^(logs|results)\\' -and
-    $relative -notmatch '^tools\\runs\\' -and
-    $relative -notmatch '(^|\\)__pycache__\\' -and
-    $relative -notmatch '\.py[co]$'
-})
+# Historical runs can have private ACLs. Exclude them before enumerating their contents.
+function Get-ReusableSkillFiles([string]$Directory) {
+    foreach ($entry in Get-ChildItem -LiteralPath $Directory -Force) {
+        if ($entry.PSIsContainer) {
+            $relative = $entry.FullName.Substring($source.Length + 1)
+            if ($relative -in @('logs', 'results', 'tools\runs') -or
+                $entry.Name -eq '__pycache__' -or
+                ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                continue
+            }
+            Get-ReusableSkillFiles $entry.FullName
+        } elseif ($entry.Extension -notin @('.pyc', '.pyo')) {
+            $entry
+        }
+    }
+}
+$files = @(Get-ReusableSkillFiles $source)
 if ($files.Count -lt 1) { throw 'No reusable source files found.' }
 foreach ($file in $files) {
     $relative = $file.FullName.Substring($source.Length + 1)

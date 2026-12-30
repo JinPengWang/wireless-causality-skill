@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "source": {"path": "REPLACE_TABLE.csv"},
+  "series_columns": ["REPLACE_ENTITY", "REPLACE_SEGMENT"],
+  "condition_columns": ["REPLACE_OPERATING_CONDITION"],
+  "time": {"column": "REPLACE_TIMESTAMP", "scale": null, "max_gap_s": null},
+  "controls": ["REPLACE_REPORTED_STATE"],
+  "outcome": {
+    "column": "REPLACE_MEASURED_OUTCOME",
+    "unit": "REPLACE_UNIT",
+    "definition": "REPLACE_ELIGIBLE_MEASUREMENT",
+    "threshold": null,
+    "bad_direction": "below",
+    "basis": "REPLACE_SOURCE_AND_BASIS_FOR_THE_CHOSEN_THRESHOLD"
+  }
+}

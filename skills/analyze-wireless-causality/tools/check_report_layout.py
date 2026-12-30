@@ -15,7 +15,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
-from common import ensure_output_safe, sha256, write_json
+from common import canonical_path, ensure_output_safe, sha256, write_json
 
 
 class Structure(HTMLParser):
@@ -56,11 +56,7 @@ def local_path(link, parent, *, follow_symlinks=True):
         raise ValueError('Expected a local file reference')
     else:
         path = Path(parent)/unquote(url.path)
-    if follow_symlinks:
-        return path.resolve()
-    # Windows file I/O counts redundant parent segments toward the path length.
-    # Collapse them lexically while keeping links available for revalidation.
-    return Path(os.path.abspath(path)) if os.name == 'nt' else path.absolute()
+    return canonical_path(path, follow_symlinks=follow_symlinks)
 
 
 def available_digest(path):
@@ -136,12 +132,19 @@ def find_browser(explicit=None):
         candidate = shutil.which(explicit) or explicit
         if not Path(candidate).is_file():
             raise ValueError('Browser executable not found: '+explicit)
-        return str(Path(candidate).resolve())
-    candidates = [shutil.which(n) for n in ['chromium', 'chromium-browser', 'google-chrome', 'chrome', 'msedge']]
+        return str(canonical_path(candidate))
+    env_candidates = [os.environ.get('CHROME_BIN'), os.environ.get('CHROMIUM_BIN'), os.environ.get('BROWSER_BIN')]
+    candidates = [shutil.which(c) or c for c in env_candidates if c]
+    candidates += [shutil.which(n) for n in ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'chrome', 'msedge']]
     candidates += [r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+                   r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
+                   r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
                    r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-                   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
-    return next((str(Path(p).resolve()) for p in candidates if p and Path(p).is_file()), None)
+                   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+                   '/Applications/Chromium.app/Contents/MacOS/Chromium',
+                   '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+                   '/snap/bin/chromium']
+    return next((str(canonical_path(p)) for p in candidates if p and Path(p).is_file()), None)
 
 
 def copy_rendered_artifact(capture, path):
@@ -168,7 +171,7 @@ def check(source, output, preview_dir=None, pdf=None, browser=None, use_browser=
     structure, protected, _ = inspect_html(source, input_hashes=layout_hashes)
     initial = layout_hashes[source]
     companion_hashes = {}
-    for path in dict.fromkeys(Path(path).absolute() for path in companions):
+    for path in dict.fromkeys(canonical_path(path, follow_symlinks=False) for path in companions):
         digest = layout_hashes[path] if path in layout_hashes else available_digest(path)
         if digest is None:
             raise ValueError('Companion artifact is missing or is not a file: '+str(path))

@@ -1,15 +1,15 @@
 {
   "schema_version": 3,
   "claim_index": "sidecar",
-  "summary": "REPLACE_WITH_THE_MAIN_RESULT_AND_ITS_MATERIAL_BOUNDARY",
+  "summary": "REPLACE_WITH_CURRENT_ENGINEERING_JUDGMENT_REASONS_AND_PRIORITY_ACTION_OR_REQUESTED_MEASUREMENT_RESULT",
   "sections": [
     {
       "id": "primary-result",
       "title": "REPLACE_WITH_A_QUESTION_OR_RESULT_TITLE",
       "item_ids": ["P1"],
-      "result": "REPLACE_WITH_THE_SUPPORTED_RESULT_AND_ITS_ENGINEERING_MEANING",
+      "result": "REPLACE_WITH_RESULT_OR_REASONED_JUDGMENT_DISTINGUISHING_OBSERVATION_FROM_INFERENCE",
       "limitations": "REPLACE_WITH_A_LIMIT_OR_COUNTEREXAMPLE_THAT_CHANGES_THE_READING",
-      "next_step": "REPLACE_WITH_THE_NEXT_DISCRIMINATING_CHECK_IF_APPLICABLE",
+      "next_step": "REPLACE_WITH_USEFUL_PRIORITY_ACTION_OR_REASON_NO_FURTHER_CHECK_IS_NEEDED",
       "evidence": [{"item_id": "P1", "evidence_index": 0}],
       "figure_ids": [],
       "table_ids": [],

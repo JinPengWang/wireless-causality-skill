@@ -7,6 +7,8 @@ from review_records import validate_review_records
 
 STATUSES = {'candidate', 'supported_candidate', 'validated_mechanism', 'unresolved', 'refuted'}
 NONVALIDATING_RESULT_FIELDS = (
+    {'state_contrasts', 'onsets', 'configuration'},
+    {'control_responses', 'configuration', 'n_episodes'},
     {'event_signal_results', 'configuration', 'statistical_inference'},
     {'events', 'policy', 'coverage_policy'},
     {'recordings', 'selection', 'time_basis', 'coverage_policy'},
@@ -63,6 +65,9 @@ def specific_result(path, locator, cache):
     document = cache[path]
     if isinstance(document, dict) and any(fields <= document.keys() for fields in NONVALIDATING_RESULT_FIELDS):
         return False
+    if (isinstance(document, dict) and 'episodes' in document and isinstance(document.get('sources'), list)
+            and any(isinstance(src, dict) and src.get('kind') == 'control_log' for src in document['sources'])):
+        return False
     bundled_fields = {'analyses', 'configuration', 'execution_summary', 'has_execution_failures',
                       'n_declared_independent_units', 'causal_truth_verified'}
     if (not isinstance(document, dict) or document.get('schema_version') != 1
@@ -105,7 +110,13 @@ def verify_figure(path):
         if ET.parse(path).getroot().tag.split('}')[-1] != 'svg':
             raise ValueError('Invalid SVG figure')
     elif path.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}:
-        from PIL import Image
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise ImportError(
+                'Verifying raster figure files requires Pillow (PIL). '
+                'Install Pillow or check with check_environment.py --require images.'
+            ) from exc
         with Image.open(path) as im:
             im.verify()
     else:

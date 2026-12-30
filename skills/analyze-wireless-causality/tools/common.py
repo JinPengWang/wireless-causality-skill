@@ -1,11 +1,91 @@
 """Shared validated I/O, measurement identities and normalized-window checks."""
 import csv
+import ctypes
 import hashlib
 import json
 import math
 import os
 import tempfile
 from pathlib import Path
+
+
+def _windows_long_path(text):
+    if os.name != 'nt':
+        return text
+    buf = ctypes.create_unicode_buffer(32768)
+    get_long = ctypes.windll.kernel32.GetLongPathNameW
+    length = get_long(text, buf, len(buf))
+    if 0 < length < len(buf):
+        return buf.value
+    return text
+
+
+def canonical_path(path, *, follow_symlinks=True):
+    """Normalize paths consistently across OSes, eliminating Windows 8.3 short-path drift."""
+    p = Path(path)
+    if follow_symlinks:
+        return p.resolve()
+    absolute = Path(os.path.abspath(p)) if os.name == 'nt' else p.absolute()
+    if os.name != 'nt':
+        return absolute
+    # Expand any 8.3 short components on the deepest existing ancestor without resolving symlinks.
+    probe = absolute
+    tail = []
+    while not probe.exists() and probe.parent != probe:
+        tail.append(probe.name)
+        probe = probe.parent
+    expanded = Path(_windows_long_path(str(probe))) if probe.exists() else probe
+    for part in reversed(tail):
+        expanded = expanded / part
+    return expanded
+
+
+def resolve_configured_path(raw_path, *, request_dir=None, path_base='cwd'):
+    """Resolve a path from a request according to an explicit path_base ('cwd' or 'request_dir')."""
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError('Path must be a nonempty string')
+    if path_base not in {'cwd', 'request_dir'}:
+        raise ValueError("path_base must be 'cwd' or 'request_dir'")
+    candidate = Path(raw_path)
+    if candidate.is_absolute():
+        return canonical_path(candidate)
+    base = Path.cwd() if path_base == 'cwd' or request_dir is None else Path(request_dir)
+    return canonical_path(base / candidate)
+
+
+def compress_row_ranges(rows):
+    """Losslessly compress sorted positive integers into closed [start, end] ranges or scalars."""
+    if not rows:
+        return []
+    ordered = sorted(rows)
+    out = []
+    start = prev = ordered[0]
+    for value in ordered[1:]:
+        if value == prev:
+            continue
+        if value == prev + 1:
+            prev = value
+        else:
+            out.append(start if start == prev else [start, prev])
+            start = prev = value
+    out.append(start if start == prev else [start, prev])
+    return out
+
+
+def expand_row_ranges(spec):
+    """Expand either a plain integer list or compressed [start, end] range entries."""
+    if not isinstance(spec, list):
+        raise ValueError('Row list must be a JSON array')
+    out = []
+    for item in spec:
+        if type(item) is int:
+            out.append(item)
+        elif (isinstance(item, list) and len(item) == 2
+              and type(item[0]) is int and type(item[1]) is int and item[0] <= item[1]):
+            out.extend(range(item[0], item[1] + 1))
+        else:
+            raise ValueError('Invalid source_rows entry: expected integer or [start, end]')
+    return out
 
 
 def sha256(path):
@@ -36,21 +116,30 @@ def read_json(path):
 
 
 def ensure_output_safe(path, inputs=(), suffix=None):
-    output = Path(path).resolve()
+    output = canonical_path(path)
     if suffix and output.suffix.lower() != suffix:
         raise ValueError('Output must use ' + suffix)
     if output.is_dir():
         raise ValueError('Output is a directory')
     for source in inputs:
-        source = Path(source).resolve()
+        source = canonical_path(source)
         if output == source or (output.exists() and source.exists() and os.path.samefile(output, source)):
             raise ValueError('Output must not overwrite an input or evidence artifact: ' + str(source))
     return output
 
 
 def source_paths(payload):
-    paths = [s['path'] for s in payload.get('sources', []) if isinstance(s, dict) and 'path' in s]
-    paths.extend(w['source_path'] for w in payload.get('windows', []) if w.get('source_path'))
+    paths = []
+    for source in [*payload.get('sources', []), payload.get('source')]:
+        if not isinstance(source, dict):
+            continue
+        if 'path' in source:
+            paths.append(str(canonical_path(source['path'])))
+        profile = source.get('field_profile')
+        if isinstance(profile, dict):
+            paths.extend(str(canonical_path(item['path'])) for item in [profile, *profile.get('reference_artifacts', [])]
+                         if isinstance(item, dict) and 'path' in item)
+    paths.extend(str(canonical_path(w['source_path'])) for w in payload.get('windows', []) if w.get('source_path'))
     return sorted(set(paths))
 
 
@@ -69,9 +158,12 @@ def atomic_text(path, text):
             temporary.unlink()
 
 
-def write_json(path, value, inputs=()):
+def write_json(path, value, inputs=(), *, compact=False):
     output = ensure_output_safe(path, inputs, '.json')
-    text = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
+    if compact:
+        text = json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False) + '\n'
+    else:
+        text = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
     atomic_text(output, text)
 
 
@@ -218,10 +310,12 @@ def validate_windows(windows):
     return result
 
 
-def table_rows(path, sheet=None, header_row=1, required_columns=()):
+def table_rows(path, sheet=None, header_row=1, required_columns=(), *, on_header=None, encoding='utf-8-sig'):
     """Yield source row and stripped, unique headers; check headers before filtering."""
     if type(header_row) is not int or header_row < 1:
         raise ValueError('header_row must be a positive integer')
+    if not isinstance(encoding, str) or not encoding.strip():
+        raise ValueError('encoding must be a nonempty string')
     path = Path(path)
     def checked(headers):
         names = [str(h).strip() if h is not None else '' for h in headers]
@@ -230,8 +324,11 @@ def table_rows(path, sheet=None, header_row=1, required_columns=()):
         missing = set(required_columns) - set(names)
         if missing:
             raise ValueError('Mapped column is absent: ' + ', '.join(sorted(missing)))
+        if on_header is not None:
+            on_header(tuple(names))
         return names
-    if path.suffix.lower() == '.xlsx':
+    suffix = path.suffix.lower()
+    if suffix == '.xlsx':
         import openpyxl
         workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
         try:
@@ -259,26 +356,78 @@ def table_rows(path, sheet=None, header_row=1, required_columns=()):
                     yield rowno, dict(zip(names, row))
         finally:
             workbook.close()
-    elif path.suffix.lower() in {'.csv', '.tsv'}:
-        delimiter = '\t' if path.suffix.lower() == '.tsv' else ','
-        with path.open(encoding='utf-8-sig', newline='') as stream:
-            rows = csv.reader(stream, delimiter=delimiter, strict=True)
-            rowno = 1
-            try:
-                for rowno in range(1, header_row):
-                    next(rows, None)
-                rowno = header_row
-                names = checked(next(rows, ()))
-                rowno += 1
-                for row in rows:
-                    if row:
-                        if len(row) != len(names):
-                            raise ValueError(f'Column count mismatch at row {rowno}')
-                        yield rowno, dict(zip(names, row))
+    elif suffix in {'.csv', '.tsv'}:
+        if sheet is not None:
+            raise ValueError('Remove sheet for CSV/TSV sources. Only XLSX supports worksheet selection.')
+        delimiter = '\t' if suffix == '.tsv' else ','
+        try:
+            with path.open(encoding=encoding, newline='') as stream:
+                rows = csv.reader(stream, delimiter=delimiter, strict=True)
+                rowno = 1
+                try:
+                    for rowno in range(1, header_row):
+                        next(rows, None)
+                    rowno = header_row
+                    names = checked(next(rows, ()))
                     rowno += 1
-            except csv.Error as exc:
-                format_name = path.suffix[1:].upper()
-                raise ValueError(f'Malformed {format_name} {path.name} at record {rowno} '
-                                 f'(through physical line {rows.line_num}): {exc}') from exc
+                    for row in rows:
+                        if row:
+                            if len(row) != len(names):
+                                raise ValueError(f'Column count mismatch at row {rowno}')
+                            yield rowno, dict(zip(names, row))
+                        rowno += 1
+                except csv.Error as exc:
+                    format_name = suffix[1:].upper()
+                    raise ValueError(f'Malformed {format_name} {path.name} at record {rowno} '
+                                     f'(through physical line {rows.line_num}): {exc}') from exc
+        except UnicodeDecodeError as exc:
+            raise ValueError(f'Could not decode {path.name} with encoding {encoding!r}: {exc}. '
+                             f'Specify an explicit source.encoding (e.g. "gb18030" or "utf-8").') from exc
+    elif suffix in {'.jsonl', '.ndjson'}:
+        if sheet is not None:
+            raise ValueError('Remove sheet for JSONL/NDJSON sources. Only XLSX supports worksheet selection.')
+        if header_row != 1:
+            raise ValueError('header_row must be 1 for JSONL/NDJSON object streams')
+        names = None
+        raw_keys = None
+        try:
+            with path.open(encoding=encoding) as stream:
+                for lineno, line in enumerate(stream, 1):
+                    text = line.strip()
+                    if not text:
+                        continue
+                    record = parse_json(text)
+                    if not isinstance(record, dict):
+                        raise ValueError(f'JSONL line {lineno} must be a JSON object')
+                    if names is None:
+                        raw_keys = list(record.keys())
+                        names = checked(raw_keys)
+                        expected = set(raw_keys)
+                    elif set(record.keys()) != expected:
+                        raise ValueError(f'JSONL schema mismatch at line {lineno}: keys differ from initial record')
+                    yield lineno, {clean: record[raw] for raw, clean in zip(raw_keys, names)}
+        except UnicodeDecodeError as exc:
+            raise ValueError(f'Could not decode {path.name} with encoding {encoding!r}: {exc}.') from exc
+        if names is None:
+            raise ValueError('Blank or duplicate headers: JSONL file has no records')
+    elif suffix == '.parquet':
+        if sheet is not None:
+            raise ValueError('Remove sheet for Parquet sources. Only XLSX supports worksheet selection.')
+        if header_row != 1:
+            raise ValueError('header_row must be 1 for Parquet sources')
+        try:
+            import pyarrow.parquet as pq
+        except ImportError as exc:
+            raise ImportError('Reading .parquet tables requires the optional pyarrow package') from exc
+        parquet_file = pq.ParquetFile(path)
+        raw_keys = list(parquet_file.schema_arrow.names)
+        names = checked(raw_keys)
+        rowno = 1
+        for batch in parquet_file.iter_batches(batch_size=8192):
+            columns = batch.to_pydict()
+            n_rows = batch.num_rows
+            for i in range(n_rows):
+                yield rowno, {clean: columns[raw][i] for raw, clean in zip(raw_keys, names)}
+                rowno += 1
     else:
-        raise ValueError('Supported tables: .xlsx, .csv, .tsv; add a tested reader for other formats')
+        raise ValueError('Supported tables: .xlsx, .csv, .tsv, .jsonl, .ndjson, .parquet; add a tested reader for other formats')

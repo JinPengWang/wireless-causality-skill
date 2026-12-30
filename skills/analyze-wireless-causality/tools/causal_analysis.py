@@ -86,11 +86,22 @@ def prepare(request, task, rows):
         raise ValueError('State applicable model/design assumptions')
     for assumption in task['assumptions']:
         text(assumption, 'assumption')
+    allow_discrete_controls = 'binary_outcome_association' in (task['method'], task.get('fallback'))
+    control_set = set(task['controls'])
     for row in rows:
         for name in selected:
             value = row['values'].get(name)
             if value is not None:
-                row['values'][name] = finite_number(value, 'value ' + name)
+                if allow_discrete_controls and name in control_set:
+                    if isinstance(value, str):
+                        if not value.strip():
+                            raise ValueError('value ' + name + ' must be a nonempty string or finite scalar')
+                    elif isinstance(value, bool):
+                        pass
+                    else:
+                        row['values'][name] = finite_number(value, 'value ' + name)
+                else:
+                    row['values'][name] = finite_number(value, 'value ' + name)
     return selected
 
 
@@ -142,7 +153,18 @@ def summarize_units(items, value_key):
             'leave_one_unit_out': influence, 'uncertainty': 'No window-iid standard errors or causal probability computed.'}
 
 
+def _require_numeric_controls(rows, controls, backend_name):
+    for row in rows:
+        for name in controls:
+            value = row['values'].get(name)
+            if value is not None and (isinstance(value, (str, bool)) or type(value) not in (int, float)):
+                raise Unsupported(
+                    f'{backend_name} requires numeric controls; encode {name!r} numerically or use binary_outcome_association'
+                )
+
+
 def association(request, task, rows):
+    _require_numeric_controls(rows, task['controls'], 'adjusted_association')
     names = [task['exposure']] + task['controls']
     yname = task['outcome']
     results = []
@@ -240,6 +262,7 @@ def unit_holdouts(recordings, examples_by_recording, min_test_rows):
 
 
 def prediction(request, task, rows):
+    _require_numeric_controls(rows, task['controls'], 'lagged_prediction')
     import numpy as np
     config = task.get('prediction', {})
     require_keys(config, ['step_s','lag_steps','train_fraction','min_test_rows'], ['step_s','lag_steps','train_fraction','min_test_rows','gap_steps'], 'prediction configuration')
@@ -417,9 +440,9 @@ def paired_contrast(request, task, rows):
         if unresolved:
             inference = {'status': 'not_identified', 'reason': 'The declared paired randomization design has unresolved prerequisites',
                          'unresolved_fields': unresolved}
-        elif not 2 <= len(differences) <= 16:
+        elif len(differences) < 2:
             inference = {'status': 'unsupported', 'reason': 'Exact randomization backend supports 2..16 independent pairs; no silent approximation.'}
-        else:
+        elif len(differences) <= 16:
             observed = abs(float(np.mean(differences)))
             extreme = sum(abs(float(np.mean(np.asarray(differences)*signs))) >= observed*(1-1e-12)
                           for signs in itertools.product([-1, 1], repeat=len(differences)))
@@ -428,6 +451,51 @@ def paired_contrast(request, task, rows):
                          'null': 'Sharp null of no treatment effect under the declared paired assignment',
                          'two_sided_statistic': 'absolute equal-pair mean difference', 'permutations': 2 ** len(differences),
                          'identification': 'conditional_on_declared_design', 'assumptions_verified_by_software': False}
+        elif 'mc_permutations' not in design or 'seed' not in design:
+            inference = {'status': 'unsupported', 'reason': 'Exact randomization backend supports 2..16 independent pairs; no silent approximation. '
+                         'Declare explicit mc_permutations (1000..200000) and seed (>= 0) in design for Monte Carlo paired randomization.'}
+        else:
+            mc_perm = design['mc_permutations']
+            mc_seed = design['seed']
+            if type(mc_perm) is not int or not (1000 <= mc_perm <= 200000):
+                raise ValueError('design.mc_permutations must be an integer in [1000, 200000]')
+            if type(mc_seed) is not int or mc_seed < 0:
+                raise ValueError('design.seed must be an integer >= 0')
+            diffs = np.asarray(differences, dtype=float)
+            n_pairs = len(differences)
+            observed_stat = float(np.mean(diffs))
+            max_abs = float(np.max(np.abs(diffs)))
+            if max_abs == 0.0:
+                count_ge = mc_perm
+            else:
+                scaled_diffs = diffs / max_abs
+                threshold = abs(float(np.mean(scaled_diffs))) * (1.0 - 1e-12)
+                rng = np.random.default_rng(mc_seed)
+                count_ge = 0
+                remaining = mc_perm
+                while remaining > 0:
+                    batch = min(10000, remaining)
+                    signs = rng.integers(0, 2, size=(batch, n_pairs), dtype=np.int8) * 2 - 1
+                    sim_means = (signs.astype(np.float64) @ scaled_diffs) / n_pairs
+                    count_ge += int(np.sum(np.abs(sim_means) >= threshold))
+                    remaining -= batch
+            p_value = (1 + count_ge) / (1 + mc_perm)
+            inference = {
+                'status': 'executed',
+                'method': 'monte_carlo_paired_randomization',
+                'exact': False,
+                'n_pairs': n_pairs,
+                'mc_permutations': mc_perm,
+                'seed': mc_seed,
+                'observed_stat': observed_stat,
+                'count_extreme': count_ge,
+                'p_value': p_value,
+                'monte_carlo_se': math.sqrt(p_value * (1.0 - p_value) / mc_perm),
+                'null': 'Sharp null of no treatment effect under the declared paired assignment',
+                'two_sided_statistic': 'absolute equal-pair mean difference',
+                'identification': 'conditional_on_declared_design',
+                'assumptions_verified_by_software': False,
+            }
     return {'claim_type': 'intervention_effect' if inference['status'] == 'executed' else 'association',
             'recordings': recordings, 'pairs': pairs, 'excluded_units': excluded, 'summary': summary,
             'design': design, 'inference': inference, 'p_value': p_value,
@@ -437,7 +505,339 @@ def paired_contrast(request, task, rows):
                             'Equal rows within recordings, equal recordings within conditions, equal independent pairs.']}
 
 
-BACKENDS = {'adjusted_association': association, 'lagged_prediction': prediction, 'paired_contrast': paired_contrast}
+def binned_nonlinear_association(request, task, rows):
+    import numpy as np
+    if task['controls']:
+        raise Unsupported('binned_nonlinear_association currently supports unadjusted or pre-stratified exposures; pass empty controls or stratify recordings')
+    binning = task.get('binning')
+    if not isinstance(binning, dict):
+        raise ValueError('binned_nonlinear_association requires a binning configuration object')
+    mode = binning.get('mode')
+    if mode == 'edges':
+        require_keys(binning, ['mode', 'edges'], ['mode', 'edges', 'min_bin_rows'], 'binning configuration')
+        raw_edges = binning['edges']
+        if not isinstance(raw_edges, list) or len(raw_edges) < 3:
+            raise ValueError('binning.edges must be a list of at least 3 strictly increasing finite numbers')
+        edges = [finite_number(v, 'binning edge') for v in raw_edges]
+        if any(b <= a for a, b in zip(edges, edges[1:])):
+            raise ValueError('binning.edges must be strictly increasing')
+    elif mode == 'quantiles':
+        require_keys(binning, ['mode', 'n_bins'], ['mode', 'n_bins', 'min_bin_rows'], 'binning configuration')
+        n_bins = integer(binning['n_bins'], 'binning.n_bins', minimum=2)
+        if n_bins > 20:
+            raise ValueError('binning.n_bins must be an integer in [2, 20]')
+    else:
+        raise ValueError("binning.mode must be 'edges' or 'quantiles'")
+    min_bin_rows = integer(binning.get('min_bin_rows', 3), 'binning.min_bin_rows', minimum=1)
+    xname, yname = task['exposure'], task['outcome']
+    results = []
+    for recording, sample in sorted(grouped(rows).items()):
+        valid = [r for r in sample if r['values'].get(xname) is not None and r['values'].get(yname) is not None]
+        included_indices = {r['_row_index'] for r in valid}
+        result = {
+            'recording_id': recording,
+            'unit_id': sample[0]['unit_id'],
+            'included_rows': [r['_row_index'] for r in valid],
+            'excluded_rows': [r['_row_index'] for r in sample if r['_row_index'] not in included_indices],
+        }
+        try:
+            if not valid:
+                raise Unsupported('No complete observations available for binning')
+            xs = [r['values'][xname] for r in valid]
+            if mode == 'edges':
+                bin_edges = edges
+            else:
+                raw_q = np.quantile(np.asarray(xs, dtype=float), np.linspace(0.0, 1.0, n_bins + 1))
+                bin_edges = [float(raw_q[0])]
+                for edge in raw_q[1:]:
+                    edge_f = float(edge)
+                    if edge_f > bin_edges[-1]:
+                        bin_edges.append(edge_f)
+                if len(bin_edges) < 2:
+                    raise Unsupported('Exposure has insufficient distinct values to form multiple bins')
+            n_intervals = len(bin_edges) - 1
+            buckets = [[] for _ in range(n_intervals)]
+            out_of_range_rows = []
+            for r in valid:
+                xv = r['values'][xname]
+                yv = r['values'][yname]
+                if xv < bin_edges[0] or xv > bin_edges[-1]:
+                    out_of_range_rows.append(r['_row_index'])
+                    continue
+                placed = False
+                for idx in range(n_intervals):
+                    lo, hi = bin_edges[idx], bin_edges[idx + 1]
+                    if (lo <= xv < hi) or (idx == n_intervals - 1 and lo <= xv <= hi):
+                        buckets[idx].append((xv, yv))
+                        placed = True
+                        break
+                if not placed:
+                    out_of_range_rows.append(r['_row_index'])
+            valid_bins = []
+            sparse_bins = []
+            for idx, pairs_xy in enumerate(buckets):
+                lo, hi = float(bin_edges[idx]), float(bin_edges[idx + 1])
+                if len(pairs_xy) < min_bin_rows:
+                    sparse_bins.append({'bin_index': idx, 'lo': lo, 'hi': hi, 'n': len(pairs_xy)})
+                    continue
+                bx = np.asarray([p[0] for p in pairs_xy], dtype=float)
+                by = np.asarray([p[1] for p in pairs_xy], dtype=float)
+                valid_bins.append({
+                    'bin_index': idx,
+                    'lo': lo,
+                    'hi': hi,
+                    'n': len(pairs_xy),
+                    'exposure_mean': finite_number(float(np.mean(bx)), 'bin exposure_mean'),
+                    'outcome_mean': finite_number(float(np.mean(by)), 'bin outcome_mean'),
+                    'outcome_median': finite_number(float(np.median(by)), 'bin outcome_median'),
+                    'outcome_min': finite_number(float(np.min(by)), 'bin outcome_min'),
+                    'outcome_max': finite_number(float(np.max(by)), 'bin outcome_max'),
+                })
+            result['bins'] = valid_bins
+            result['sparse_bins'] = sparse_bins
+            result['out_of_range_rows'] = out_of_range_rows
+            if len(valid_bins) < 2:
+                result.update(
+                    status='unsupported',
+                    adjacent_slopes=[],
+                    monotonicity='insufficient_bins',
+                    endpoint_delta=None,
+                    reason='Fewer than 2 bins meet min_bin_rows',
+                )
+            else:
+                slopes = []
+                deltas = []
+                for b0, b1 in zip(valid_bins, valid_bins[1:]):
+                    dx = b1['exposure_mean'] - b0['exposure_mean']
+                    dy = b1['outcome_mean'] - b0['outcome_mean']
+                    if dx <= 0:
+                        raise Unsupported('Adjacent bins do not have strictly increasing mean exposure')
+                    slopes.append({
+                        'from_bin': b0['bin_index'],
+                        'to_bin': b1['bin_index'],
+                        'delta_exposure': finite_number(dx, 'delta_exposure'),
+                        'delta_outcome': finite_number(dy, 'delta_outcome'),
+                        'slope': finite_number(dy / dx, 'adjacent bin slope'),
+                    })
+                    deltas.append(dy)
+                scale_y = max(max(abs(b['outcome_mean']) for b in valid_bins), 1.0)
+                tol = 1e-12 * scale_y
+                has_pos = any(d > tol for d in deltas)
+                has_neg = any(d < -tol for d in deltas)
+                if not has_pos and not has_neg:
+                    monotonicity = 'flat'
+                elif has_pos and not has_neg:
+                    monotonicity = 'increasing'
+                elif has_neg and not has_pos:
+                    monotonicity = 'decreasing'
+                else:
+                    monotonicity = 'non_monotonic'
+                endpoint_delta = finite_number(valid_bins[-1]['outcome_mean'] - valid_bins[0]['outcome_mean'], 'endpoint_delta')
+                result.update(
+                    status='executed',
+                    adjacent_slopes=slopes,
+                    monotonicity=monotonicity,
+                    endpoint_delta=endpoint_delta,
+                )
+        except Unsupported as exc:
+            result.setdefault('bins', [])
+            result.setdefault('sparse_bins', [])
+            result.setdefault('out_of_range_rows', [])
+            result.setdefault('adjacent_slopes', [])
+            result.update(status='unsupported', monotonicity='insufficient_bins', endpoint_delta=None, reason=str(exc))
+        except Exception as exc:
+            result.update(status='failed', error_type=type(exc).__name__, reason=str(exc))
+        results.append(result)
+    rec_statuses = {r['status'] for r in results}
+    val_status = 'executed' if rec_statuses == {'executed'} else 'partial' if 'executed' in rec_statuses else 'unsupported'
+    return {
+        'claim_type': 'association',
+        'binning': {'mode': mode, 'min_bin_rows': min_bin_rows, **({'edges': edges} if mode == 'edges' else {'n_bins': n_bins})},
+        'recordings': results,
+        'summary': summarize_units(results, 'endpoint_delta'),
+        'outcome_unit': request['variables'][yname]['unit'],
+        'exposure_unit': request['variables'][xname]['unit'],
+        'validation': {
+            'status': val_status,
+            'kind': 'per-recording binned nonlinear profile, heterogeneity and leave-one-unit-out influence',
+            'out_of_sample_prediction': 'not_requested',
+        },
+        'limitations': [
+            'Descriptive binned nonlinear association profile only; not an intervention or causal effect.',
+            'No window-iid p-values or parametric confidence intervals are computed.',
+            'Bin edges, quantile boundaries and minimum bin row thresholds shape the observed profile and endpoint delta.',
+            'Unadjusted or pre-stratified exposures only; within-recording confounding is not adjusted.',
+        ],
+    }
+
+
+def _stratum_key(value):
+    if isinstance(value, bool):
+        return ('bool', int(value))
+    if isinstance(value, str):
+        return ('str', value)
+    return ('number', float(value))
+
+
+def binary_outcome_association(request, task, rows):
+    yname, xname, controls = task['outcome'], task['exposure'], task['controls']
+    for row in rows:
+        yv = row['values'].get(yname)
+        if yv is not None and yv not in (0.0, 1.0):
+            raise Unsupported('binary_outcome_association requires 0/1 outcome values')
+    for row in rows:
+        xv = row['values'].get(xname)
+        if xv is not None and xv not in (0.0, 1.0):
+            raise Unsupported('binary_outcome_association requires binary 0/1 exposure values; '
+                              'binarize the exposure explicitly or use binned_nonlinear_association')
+    results = []
+    for recording, sample in sorted(grouped(rows).items()):
+        valid = [r for r in sample if all(r['values'].get(k) is not None for k in [xname, yname] + controls)]
+        included_indices = {r['_row_index'] for r in valid}
+        result = {
+            'recording_id': recording,
+            'unit_id': sample[0]['unit_id'],
+            'included_rows': [r['_row_index'] for r in valid],
+            'excluded_rows': [r['_row_index'] for r in sample if r['_row_index'] not in included_indices],
+        }
+        try:
+            if not controls:
+                exposed = [int(r['values'][yname]) for r in valid if r['values'][xname] == 1.0]
+                unexposed = [int(r['values'][yname]) for r in valid if r['values'][xname] == 0.0]
+                n_exp, n_unexp = len(exposed), len(unexposed)
+                if n_exp < 1 or n_unexp < 1:
+                    result.update(
+                        status='unsupported',
+                        n_exposed=n_exp,
+                        n_unexposed=n_unexp,
+                        reason='Both exposed (1) and unexposed (0) arms must be nonempty',
+                    )
+                else:
+                    y_exp, y_unexp = sum(exposed), sum(unexposed)
+                    rate_exp = y_exp / n_exp
+                    rate_unexp = y_unexp / n_unexp
+                    rd = rate_exp - rate_unexp
+                    rr = None if rate_unexp == 0.0 else rate_exp / rate_unexp
+                    result.update(
+                        status='executed',
+                        stratification='none',
+                        n_exposed=n_exp,
+                        n_unexposed=n_unexp,
+                        events_exposed=y_exp,
+                        events_unexposed=y_unexp,
+                        rate_exposed=float(rate_exp),
+                        rate_unexposed=float(rate_unexp),
+                        risk_difference=float(rd),
+                        risk_ratio=None if rr is None else float(rr),
+                    )
+            else:
+                strata_map = defaultdict(list)
+                for r in valid:
+                    skey = tuple(_stratum_key(r['values'][c]) for c in controls)
+                    strata_map[skey].append(r)
+                n_total_strata = len(strata_map)
+                if n_total_strata > 50:
+                    raise Unsupported(
+                        f'Too many distinct control strata ({n_total_strata} > 50) in recording {recording}; '
+                        'use discrete low-cardinality controls rather than continuous variables'
+                    )
+                strata_summary = []
+                excluded_single_arm_rows = []
+                total_w = 0.0
+                weighted_rd = 0.0
+                n_comparable = 0
+                for skey in sorted(strata_map):
+                    srows = strata_map[skey]
+                    exp_y = [int(r['values'][yname]) for r in srows if r['values'][xname] == 1.0]
+                    unexp_y = [int(r['values'][yname]) for r in srows if r['values'][xname] == 0.0]
+                    n1, y1 = len(exp_y), sum(exp_y)
+                    n0, y0 = len(unexp_y), sum(unexp_y)
+                    entry = {
+                        'controls': {c: srows[0]['values'][c] for c in controls},
+                        'n1': n1,
+                        'y1': y1,
+                        'n0': n0,
+                        'y0': y0,
+                    }
+                    if n1 >= 1 and n0 >= 1:
+                        r1 = y1 / n1
+                        r0 = y0 / n0
+                        rd_k = r1 - r0
+                        w_k = (n1 * n0) / (n1 + n0)
+                        total_w += w_k
+                        weighted_rd += w_k * rd_k
+                        n_comparable += 1
+                        entry.update(
+                            comparable=True,
+                            rate_exposed=float(r1),
+                            rate_unexposed=float(r0),
+                            risk_difference=float(rd_k),
+                            mh_weight=float(w_k),
+                        )
+                    else:
+                        entry['comparable'] = False
+                        excluded_single_arm_rows.extend(r['_row_index'] for r in srows)
+                    strata_summary.append(entry)
+                excluded_single_arm_rows.sort()
+                if n_comparable == 0:
+                    result.update(
+                        status='unsupported',
+                        stratification='mantel_haenszel',
+                        n_total_strata=n_total_strata,
+                        n_comparable_strata=0,
+                        excluded_single_arm_rows=excluded_single_arm_rows,
+                        strata=strata_summary,
+                        reason='No control stratum contains both exposed (1) and unexposed (0) observations',
+                    )
+                else:
+                    mh_rd = weighted_rd / total_w
+                    result.update(
+                        status='executed',
+                        stratification='mantel_haenszel',
+                        n_total_strata=n_total_strata,
+                        n_comparable_strata=n_comparable,
+                        excluded_single_arm_rows=excluded_single_arm_rows,
+                        strata=strata_summary,
+                        risk_difference=float(mh_rd),
+                    )
+        except Unsupported as exc:
+            result.update(status='unsupported', reason=str(exc))
+        except Exception as exc:
+            result.update(status='failed', error_type=type(exc).__name__, reason=str(exc))
+        results.append(result)
+    rec_statuses = {r['status'] for r in results}
+    val_status = 'executed' if rec_statuses == {'executed'} else 'partial' if 'executed' in rec_statuses else 'unsupported'
+    return {
+        'claim_type': 'association',
+        'stratified': bool(controls),
+        'recordings': results,
+        'summary': summarize_units(results, 'risk_difference'),
+        'outcome_unit': request['variables'][yname]['unit'],
+        'exposure_unit': request['variables'][xname]['unit'],
+        'validation': {
+            'status': val_status,
+            'kind': ('per-recording Mantel-Haenszel stratified binary risk difference, heterogeneity and leave-one-unit-out influence'
+                     if controls else
+                     'per-recording binary risk difference and risk ratio, heterogeneity and leave-one-unit-out influence'),
+            'out_of_sample_prediction': 'not_requested',
+        },
+        'limitations': [
+            'Descriptive binary outcome association (risk difference), not an intervention or causal effect.',
+            'No window-iid p-values or parametric confidence intervals are computed.',
+            'Complete-case selection and discrete stratification do not establish exchangeability or rule out unmeasured confounding.',
+            'Single-arm control strata cannot inform the stratified Mantel-Haenszel contrast and are reported in excluded_single_arm_rows.',
+        ],
+    }
+
+
+BACKENDS = {
+    'adjusted_association': association,
+    'lagged_prediction': prediction,
+    'paired_contrast': paired_contrast,
+    'binned_nonlinear_association': binned_nonlinear_association,
+    'binary_outcome_association': binary_outcome_association,
+}
+METHODS = BACKENDS
 
 
 def analyze(request, data):
@@ -459,7 +859,7 @@ def analyze(request, data):
         try:
             require_keys(task, ['id', 'method', 'outcome', 'exposure', 'controls', 'assumptions'],
                          ['id', 'method', 'outcome', 'exposure', 'controls', 'assumptions', 'control_rationale',
-                          'mode', 'prediction', 'design', 'fallback'], 'analysis task')
+                          'mode', 'prediction', 'design', 'fallback', 'binning'], 'analysis task')
             if not isinstance(task['controls'], list):
                 raise ValueError('controls must be an explicit list, including when empty')
             if task.get('mode', 'execute') not in {'execute', 'plan'}:

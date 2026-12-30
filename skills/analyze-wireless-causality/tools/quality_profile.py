@@ -2,17 +2,22 @@
 import argparse
 import math
 from pathlib import Path
-from common import finite_number, grid_position, number, read_json, require_keys, sha256, table_rows, write_json
+from common import (canonical_path, ensure_output_safe, finite_number, grid_position, number,
+                    read_json, require_keys, resolve_configured_path, sha256, source_paths, write_json)
+from field_semantics import SourceSelection
 
 
-def profile(request):
+def profile(request, base=None):
     require_keys(request, {'schema_version','source','time','density_window_s','gap_threshold_s'},
                  {'schema_version','source','time','density_window_s','gap_threshold_s',
-                  'identity_columns','key_columns','max_examples','max_groups','max_keys','max_bins'}, 'quality request')
+                  'identity_columns','key_columns','max_examples','max_groups','max_keys','max_bins','path_base'}, 'quality request')
     if type(request['schema_version']) is not int or request['schema_version'] != 1:
         raise ValueError('Expected schema_version 1')
+    path_base = request.get('path_base', 'cwd')
+    if path_base not in {'cwd', 'request_dir'}:
+        raise ValueError("path_base must be 'cwd' or 'request_dir'")
     source, timing = request['source'], request['time']
-    require_keys(source, {'path'}, {'path','sheet','header_row','where'}, 'source')
+    require_keys(source, {'path'}, {'path','sheet','header_row','encoding','where','field_profile'}, 'source')
     require_keys(timing, {'column','scale','origin'}, {'column','scale','origin'}, 'time')
     if not isinstance(source['path'], str) or not source['path'].strip():
         raise ValueError('Declare the source path')
@@ -30,12 +35,13 @@ def profile(request):
             raise ValueError('Declare distinct column names')
     if not isinstance(timing['column'],str) or not timing['column'].strip():
         raise ValueError('Declare a time column; names and units are not inferred')
-    where = source.get('where', {})
-    if not isinstance(where,dict) or any(not isinstance(k,str) or not isinstance(v,list) or not v for k,v in where.items()):
-        raise ValueError('where maps exact headers to nonempty eligibility lists')
-    path = Path(source['path']).resolve(); before = sha256(path)
-    required = set(identities+keys+[timing['column']]) | set(where)
-    groups, key_count, bin_count, scanned, selected = {}, 0, 0, 0, 0
+    effective_base = Path.cwd() if path_base == 'cwd' or base is None else Path(base)
+    path = resolve_configured_path(source['path'], request_dir=base, path_base=path_base)
+    resolved_source = dict(source, path=str(path))
+    selection = SourceSelection(resolved_source, base=effective_base)
+    before = sha256(path)
+    required = set(identities+keys+[timing['column']])
+    groups, key_count, bin_count, valid_time_rows = {}, 0, 0, 0
 
     def counter(): return {'count':0, 'examples':[]}
     def add(record, example):
@@ -46,10 +52,7 @@ def profile(request):
         return tuple((type(v).__name__, str(v)) for v in values)
 
     missing_identity = counter()
-    for rowno, row in table_rows(path, source.get('sheet'), source.get('header_row',1), required):
-        scanned += 1
-        if any(row[k] not in values for k,values in where.items()): continue
-        selected += 1
+    for rowno, row in selection.rows(required):
         identity = [row[c] for c in identities]
         if any(absent(v) for v in identity):
             add(missing_identity, {'source_row':rowno}); continue
@@ -77,6 +80,7 @@ def profile(request):
         value = raw*scale-origin if raw is not None else None
         if value is None or not math.isfinite(value):
             add(g['invalid_times'], {'source_row':rowno}); g['_previous'] = None; continue
+        valid_time_rows += 1
         position = grid_position(value, width)
         if abs(position) > 2**52:
             raise ValueError('Time grid exceeds usable precision')
@@ -108,25 +112,32 @@ def profile(request):
         for private in ['_previous','_keys','_bins']: del g[private]
         output.append(g)
     if sha256(path) != before: raise ValueError('Source changed during quality profiling')
-    return {'schema_version':1, 'configuration':request, 'source':{'path':str(path),'sha256':before},
-            'scanned_rows':scanned,'selected_rows':selected,'missing_identity':missing_identity,'groups':output,
+    return {'schema_version':1, 'configuration':request,
+            'source':{'path':str(path),'sha256':before, **selection.provenance},
+            'scanned_rows':selection.scanned, 'selected_rows':selection.selected, 'valid_time_rows':valid_time_rows,
+            'missing_identity':missing_identity,'groups':output,
             'scope':['Counts describe selected observed records, not capture completeness or packet loss.',
                      'Density lists occupied half-open bins; omitted bins have no selected valid-time records, not zero throughput.',
                      'Gap checks concern source order within declared identities; no leading/trailing exposure is inferred.',
                      'Duplicate keys are candidates under the declared key semantics; no observations are removed.',
                      'No identity columns means a source-level profile, not a verified device identity.',
-                     'Rows with blank declared identities are counted separately and excluded from identity-level diagnostics.',
+                     'Rows with missing declared identities are counted separately and excluded from groups and valid_time_rows.',
                      'Example lists are bounded; total counts remain complete within the scanned scope.']}
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('--request',required=True); p.add_argument('--output',required=True)
-    a=p.parse_args(); request_path=Path(a.request).resolve(); request=read_json(request_path)
-    # Source paths use cwd, matching build_windows. Prefer absolute raw paths.
-    from common import ensure_output_safe
-    inputs=[request_path, request['source']['path']]
+    a=p.parse_args()
+    request_path=canonical_path(a.request)
+    request_hash=sha256(request_path)
+    request=read_json(request_path)
+    path_base = request.get('path_base', 'cwd')
+    inputs=[request_path, resolve_configured_path(request['source']['path'], request_dir=request_path.parent, path_base=path_base)]
     ensure_output_safe(a.output, inputs, '.json')
-    write_json(a.output, profile(request), inputs)
+    result = profile(request, base=request_path.parent)
+    if sha256(request_path) != request_hash:
+        raise ValueError('Request changed during quality profiling')
+    write_json(a.output, result, inputs + source_paths(result))
 
 
 if __name__ == '__main__': main()
